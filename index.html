@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Carga de Facturas — Hotel Montevideo</title>
+<title>Carga de Facturas — Smart Hotel</title>
 <style>
   :root{
     --ink:#22291f; --paper:#f6f4ee; --card:#ffffff;
@@ -52,7 +52,11 @@
     font-family:inherit;
   }
   .btn-cam-primary{background:var(--forest); color:#fff; border-color:var(--forest);}
-  #video{width:100%; border-radius:12px; margin-top:12px; background:#000;}
+  .preview{flex-wrap:wrap;}
+  .preview img{cursor:zoom-in;}
+  .preview img.grande{width:100%; height:auto; object-fit:contain; cursor:zoom-out;}
+  input.campo-qr{border-color:var(--forest); background:#f1f7f0;}
+  input.campo-revisar{border-color:#d9a93a; background:#fff6d6;}
 
   .preview{display:flex; gap:12px; align-items:center; margin-top:12px;}
   .preview img{width:74px; height:74px; object-fit:cover; border-radius:8px; border:1px solid var(--line);}
@@ -99,19 +103,19 @@
   .origen-tag{font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:20px;}
   .origen-bar{background:#e7f0e6; color:#2f5c39;}
   .origen-hotel{background:#e6eef2; color:#2c5a70;}
-  .origen-ambos{background:#f4ecd8; color:#6b5418;}
   .del{color:var(--clay); cursor:pointer; font-size:12px; font-weight:600; background:none; border:none; padding:0;}
   .empty{text-align:center; color:var(--muted); padding:30px 10px; font-size:13.5px;}
   .toolbar{display:flex; gap:8px; margin-bottom:14px;}
   .toolbar select{width:auto; flex:1;}
   .count{font-size:12.5px; color:var(--muted); margin-bottom:10px;}
 </style>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 </head>
 <body>
 <div class="app ui">
   <header>
     <h1>Carga de Facturas</h1>
-    <p>Hotel Montevideo · Carga de facturas</p>
+    <p>Smart Hotel · Lectura por QR de DGI (Gemini + Google Sheets)</p>
   </header>
 
   <div class="card" id="configCard" style="display:none;">
@@ -135,18 +139,11 @@
   <div id="panelCargar">
     <div class="card">
       <div class="camrow">
-        <button class="btn-cam" id="btnCamara" onclick="abrirCamara()">📷 Usar cámara</button>
+        <button class="btn-cam" id="btnCamara" onclick="abrirCamara()">📷 Sacar foto</button>
         <button class="btn-cam" onclick="document.getElementById('fileInput').click()">🖼️ Elegir imagen</button>
       </div>
-      <div id="camaraWrap" style="display:none;">
-        <video id="video" autoplay playsinline></video>
-        <div class="camrow" style="margin-top:8px;">
-          <button class="btn-cam btn-cam-primary" onclick="capturarFoto()">Capturar</button>
-          <button class="btn-cam" onclick="cerrarCamara()">Cancelar</button>
-        </div>
-      </div>
-      <canvas id="canvas" style="display:none;"></canvas>
-      <div class="sub" style="margin-top:8px; text-align:center;">Si "Usar cámara" no funciona en esta vista, abrí este archivo directo en el navegador del celular (no en el visor del chat), o sacá la foto con la app de Cámara y elegila con "Elegir imagen".</div>
+      <div class="sub" style="margin-top:8px; text-align:center;">Para que se lea bien: factura apoyada en la mesa, con buena luz, entera y con el <b>código QR</b> a la vista. Esperá a que la cámara enfoque antes de sacar.</div>
+      <input type="file" id="camInput" accept="image/*" capture="environment">
       <input type="file" id="fileInput" accept="image/*">
       <div id="previewWrap"></div>
       <div id="statusWrap"></div>
@@ -155,9 +152,8 @@
     <div class="card" id="formCard" style="display:none;">
       <label>Origen</label>
       <div class="pillrow">
+        <div class="pill" data-val="BAR AMERICANO" onclick="selectPill(this,'origen')">Bar Americano</div>
         <div class="pill" data-val="HOTEL" onclick="selectPill(this,'origen')">Hotel</div>
-        <div class="pill" data-val="POLO BAMBA" onclick="selectPill(this,'origen')">Polo Bamba</div>
-        <div class="pill" data-val="HOTEL Y PB" onclick="selectPill(this,'origen')">Hotel y PB</div>
       </div>
 
       <label>Proveedor</label>
@@ -181,13 +177,6 @@
         </div>
       </div>
 
-      <label>Tipo de comprobante</label>
-      <select id="fTipo" onchange="mostrarAvisoTipo()">
-        <option value="Factura">Factura</option>
-        <option value="Nota de crédito">Nota de crédito</option>
-      </select>
-      <div id="tipoHint" class="sub" style="margin-top:4px;"></div>
-
       <div class="row2">
         <div>
           <label>Moneda</label>
@@ -209,12 +198,10 @@
       <select id="fMetodo">
         <option value="">Elegí el método de pago...</option>
         <option value="Crédito">Crédito</option>
-        <option value="Crédito semanal">Crédito semanal</option>
         <option value="Transferencia">Transferencia</option>
         <option value="Cheque">Cheque</option>
         <option value="Caja Chica Hotel">Caja Chica Hotel</option>
-        <option value="Caja Chica PB">Caja Chica PB</option>
-        <option value="Tarjeta Lucia">Tarjeta Lucia</option>
+        <option value="Efectivo">Efectivo</option>
         <option value="Otro">Otro</option>
       </select>
 
@@ -231,9 +218,8 @@
     <div class="toolbar">
       <select id="filtroOrigen" onchange="renderLista()">
         <option value="">Todos los orígenes</option>
+        <option value="BAR AMERICANO">Bar Americano</option>
         <option value="HOTEL">Hotel</option>
-        <option value="POLO BAMBA">Polo Bamba</option>
-        <option value="HOTEL Y PB">Hotel y PB</option>
       </select>
       <button class="btn btn-secondary" style="margin:0; width:auto; padding:9px 14px; font-size:13px;" onclick="descargarCSV()">Descargar CSV</button>
     </div>
@@ -260,7 +246,7 @@ let PROVEEDORES = ["*OM - Carrau Mendez Paz Luis Agustin", "ABEL RODRIGUEZ - RAI
 let METODO_ACORDADO = {"Distriblanco SAS": "CREDITO MES VENCIDO", "Fantasia": "CONTADO", "VARELA HNOS. SA": "CREDITO MES VENCIDO", "Bemaor S.A": "CREDITO MES VENCIDO", "Soldo Hnos": "CREDITO MES VENCIDO", "La Sanitaria SA": "mes en curso", "Kali SA": "CREDITO MES VENCIDO", "Dumasa": "CREDITO MES VENCIDO", "ANCAL SA": "CREDITO MES VENCIDO", "Tilsen SA": "CREDITO MES VENCIDO", "S. A. LA GALLEGA": "CREDITO MES VENCIDO", "DALENE SA": "CREDITO MES VENCIDO", "Redplan S.A.": "CREDITO MES VENCIDO", "SAFY S.A.": "CREDITO MES VENCIDO", "GRUPO TEXSUR SRL": "CREDITO MES VENCIDO", "MARIANA LAURA FRUGONI NODAR": "CREDITO MES VENCIDO", "LABON SRL": "CREDITO MES VENCIDO", "Livelux SA": "mes en curso", "Ariel guillermo Musto": "CREDITO MES VENCIDO", "BIRLENO SA": "CREDITO MES VENCIDO", "ECOLAB SRL": "CREDITO MES VENCIDO", "Agroland SA": "CREDITO MES VENCIDO", "LANYVEL": "CREDITO MES VENCIDO", "Glensud SA": "CREDITO MES VENCIDO", "GROUPLAND SA": "CREDITO MES VENCIDO", "Alambique SA": "CREDITO MES VENCIDO", "Sebastián Llanes Ríos": "CREDITO MES VENCIDO", "WINESELECT SRL": "CREDITO MES VENCIDO", "SAFIMAR LTDA": "CREDITO MES VENCIDO", "IPL LTDA": "CREDITO MES VENCIDO", "GRAND CRU SA": "CREDITO MES VENCIDO", "ARROYOS AZULES S.A.": "CREDITO MES VENCIDO", "LUMIFORE SA": "30 DIAS FECHA FACTURA", "ACAMAR SA": "CREDITO MES VENCIDO", "Tecnicor s.a.": "30 dias", "Madebar sa": "CREDITO MES VENCIDO", "Susana Maria Folchi Patriarca": "CREDITO MES VENCIDO", "GADATIL SA": "CREDITO MES VENCIDO", "TEBALSUR SA": "CREDITO MES VENCIDO", "FINESA TRADING SA": "CREDITO MES VENCIDO", "TAKODA S.A.": "CREDITO MES VENCIDO", "BOIGUE S. A.": "CREDITO QUINCENAL", "VIÑA EDÉN S.A.": "CREDITO MES VENCIDO", "RIBILDAN S.A": "CREDITO MES VENCIDO", "Gonzalo Montaño Paullier": "CREDITO MES VENCIDO", "Reverdecer Este SRL": "CREDITO MES VENCIDO", "LANSIDE SRL": "CREDITO MES VENCIDO", "Pablo Escayola y Julio Delgado": "CREDITO MES VENCIDO", "FRAMBEL URUGUAY SAS": "CREDITO MES VENCIDO", "Juan Ramón Correa Campagne": "CREDITO MES VENCIDO", "Sommeliers Sas": "CREDITO MES VENCIDO", "Tomás Magariños SAS": "CREDITO MES VENCIDO", "Ferval productos naturales sas": "CREDITO MES VENCIDO", "CALDERTEK SAS": "CREDITO MES VENCIDO", "Pura palta Sas": "CREDITO MES VENCIDO", "Entre Frutas SAS": "CREDITO MES VENCIDO", "MIMVE sas": "CREDITO MES VENCIDO"};
 
 function normalizarNombre(s){
-  return (s||'').toUpperCase().replace(/[^A-Z0-9 ]/g,' ').replace(/\b(S A|SA|SAS|SRL|S R L|LTDA)\b/g,'').replace(/\s+/g,' ').trim();
+  return (s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9 ]/g,' ').replace(/\b(S A|SA|SAS|SRL|S R L|LTDA)\b/g,'').replace(/\s+/g,' ').trim();
 }
 
 function distanciaLevenshtein(a, b){
@@ -283,8 +269,8 @@ let PROVEEDORES_NORM = PROVEEDORES.map(p => ({ original: p, norm: normalizarNomb
 
 // ---- Cruce de RUT con el Maestro de proveedores ----
 // RUT del propio hotel (comprador): nunca puede ser el RUT del proveedor.
-const RUT_PROPIO = '216813870010';  // Boltaña SA (comprador)
-const NOMBRE_HOTEL = 'Hotel Montevideo (Boltaña SA)';
+const RUT_PROPIO = '216819310017';
+const NOMBRE_HOTEL = 'Smart Hotel (Prosper Mont)';
 let RUT_POR_NOMBRE = {};   // nombre normalizado -> RUT (12 dígitos)
 let NOMBRE_POR_RUT = {};   // RUT -> nombre en la base
 let rutDeshacer = null;    // para el botón "Deshacer"
@@ -312,7 +298,9 @@ function armarIndicesRut(lista){
   });
 }
 
-// modo: 'foto' (recién leída), 'nombre' (eligieron proveedor), 'manual' (escribieron el RUT)
+// modo: 'qr' (RUT sacado del QR), 'foto' (recién leída), 'nombre' (eligieron proveedor), 'manual' (escribieron el RUT)
+// Regla: cuando hay un RUT válido que está en la base, el nombre del proveedor se toma SIEMPRE de la base,
+// así el mismo proveedor queda escrito igual en todas las facturas (sin "Pura Palta" y "Pura Palta SAS").
 function cruzarRutConBase(modo){
   const fP = document.getElementById('fProveedor');
   const fR = document.getElementById('fRut');
@@ -321,6 +309,8 @@ function cruzarRutConBase(modo){
   hint.innerHTML = '';
   const nombre = fP.value.trim();
   const leido = rut12(fR.value);
+  const rutLeidoOk = rutValido(leido) && leido !== RUT_PROPIO;
+  const nombrePorRut = rutLeidoOk ? NOMBRE_POR_RUT[leido] : null;
   const rutBase = RUT_POR_NOMBRE[normalizarNombre(nombre)];
   const deshacer = (campo, valor) => {
     rutDeshacer = { campo, valor };
@@ -328,10 +318,39 @@ function cruzarRutConBase(modo){
   };
   const ok = t => `<span style="color:var(--forest); font-weight:600;">${t}</span>`;
   const warn = t => `<span style="color:var(--warn-ink); font-weight:600;">${t}</span>`;
+  const ponerNombre = n => { fP.value = n; mostrarMetodoAcordado(); };
 
-  // A) El proveedor está en la base: manda el RUT de la base
+  // 0) El RUT (del QR, de la foto o escrito) está en la base: manda el RUT y el nombre es el de la base
+  if(nombrePorRut && modo !== 'nombre'){
+    if(fP.value !== nombrePorRut){
+      ponerNombre(nombrePorRut);
+      const distinto = nombre && normalizarNombre(nombre) !== normalizarNombre(nombrePorRut);
+      hint.innerHTML = ok(`🔄 Proveedor según la base (por RUT): "${escapeHtml(nombrePorRut)}"` +
+        (distinto ? ` — la factura dice "${escapeHtml(nombre)}"` : '')) + (distinto ? deshacer('proveedor', nombre) : '');
+    }
+    return;
+  }
+
+  // 0b) RUT del QR que no está en la base: el RUT del QR es exacto, no se cambia
+  if(modo === 'qr' && rutLeidoOk){
+    if(rutBase){
+      hint.innerHTML = warn(`⚠️ En la base, "${escapeHtml(NOMBRE_POR_RUT[rutBase] || nombre)}" tiene RUT ${rutBase}, pero el QR de la factura dice ${leido}. Se deja el del QR; avisá a administración para corregir la base.`);
+    } else {
+      hint.innerHTML = warn(`ℹ️ El RUT ${leido} no está en la base: es un proveedor nuevo y queda registrado para revisión de administración.`);
+    }
+    return;
+  }
+
+  // A) El proveedor está en la base: manda el RUT de la base y se unifica el nombre
   if(rutBase){
-    if(leido === rutBase) return;
+    const canon = NOMBRE_POR_RUT[rutBase];
+    if(leido === rutBase){
+      if(canon && fP.value !== canon){
+        ponerNombre(canon);
+        hint.innerHTML = ok(`🔄 Nombre unificado según la base: "${escapeHtml(canon)}"`) + deshacer('proveedor', nombre);
+      }
+      return;
+    }
     if(modo === 'manual'){
       hint.innerHTML = warn(`⚠️ En la base, ${escapeHtml(nombre)} tiene RUT ${rutBase}.`) +
         ` <button type="button" style="border:none;background:none;color:var(--forest);text-decoration:underline;cursor:pointer;font-size:12.5px;" onclick="document.getElementById('fRut').value='${rutBase}'; cruzarRutConBase('nombre');">Usar el de la base</button>`;
@@ -339,6 +358,7 @@ function cruzarRutConBase(modo){
     }
     const antes = fR.value;
     fR.value = rutBase;
+    if(canon && fP.value !== canon) ponerNombre(canon);
     let txt = antes
       ? `🔄 RUT corregido según la base de proveedores (la foto decía ${escapeHtml(antes)})`
       : `🔄 RUT completado desde la base de proveedores`;
@@ -350,17 +370,10 @@ function cruzarRutConBase(modo){
     return;
   }
 
-  // B) El nombre no está en la base pero el RUT sí: se usa el nombre de la base
-  if(leido && NOMBRE_POR_RUT[leido]){
-    const nombreBase = NOMBRE_POR_RUT[leido];
-    if(modo === 'nombre' && nombre){
-      hint.innerHTML = warn(`⚠️ Ese RUT corresponde a "${escapeHtml(nombreBase)}" en la base.`);
-      return;
-    }
-    fP.value = nombreBase;
-    mostrarMetodoAcordado();
-    hint.innerHTML = ok(`🔄 Proveedor identificado por RUT: "${escapeHtml(nombreBase)}"` +
-      (nombre ? ` (la foto decía "${escapeHtml(nombre)}")` : '')) + deshacer('proveedor', nombre);
+  // B) Eligieron un nombre que no está en la base, pero el RUT sí
+  if(nombrePorRut){
+    hint.innerHTML = warn(`⚠️ Ese RUT corresponde a "${escapeHtml(nombrePorRut)}" en la base.`) +
+      ` <button type="button" style="border:none;background:none;color:var(--forest);text-decoration:underline;cursor:pointer;font-size:12.5px;" onclick="document.getElementById('fProveedor').value='${nombrePorRut.replace(/'/g,"\\'")}'; mostrarMetodoAcordado(); cruzarRutConBase('manual');">Usar ese nombre</button>`;
     return;
   }
 
@@ -476,7 +489,7 @@ function toggleConfig(){
 
 function cargarConfigGuardada(){
   document.getElementById('cfgApiKey').value = localStorage.getItem('gemini_api_key') || '';
-  document.getElementById('cfgScriptUrl').value = localStorage.getItem('script_url_mvd') || '';
+  document.getElementById('cfgScriptUrl').value = localStorage.getItem('script_url_smart') || '';
 }
 
 // La URL del script tiene que ser la de Google Apps Script (termina en /exec),
@@ -496,14 +509,14 @@ function guardarConfig(){
   }
   document.getElementById('cfgScriptUrl').value = url;
   localStorage.setItem('gemini_api_key', clave);
-  localStorage.setItem('script_url_mvd', url);
+  localStorage.setItem('script_url_smart', url);
   toggleConfig();
   alert('Configuración guardada en este dispositivo.');
   cargarProveedores();
 }
 
 function getApiKey(){ return localStorage.getItem('gemini_api_key') || ''; }
-function getScriptUrl(){ return localStorage.getItem('script_url_mvd') || ''; }
+function getScriptUrl(){ return localStorage.getItem('script_url_smart') || ''; }
 
 cargarConfigGuardada();
 if(!getApiKey() || !getScriptUrl()){ document.getElementById('configCard').style.display = 'block'; }
@@ -513,44 +526,26 @@ else if(!urlScriptValida(getScriptUrl())){
 }
 cargarProveedores();
 
-async function abrirCamara(){
-  const wrap = document.getElementById('camaraWrap');
-  const video = document.getElementById('video');
-  try{
-    cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-    video.srcObject = cameraStream;
-    wrap.style.display = 'block';
-  }catch(err){
-    console.error(err);
-    let msg = 'No se pudo acceder a la cámara desde esta vista. ';
-    if(err.name === 'NotAllowedError') msg += 'Puede que hayas rechazado el permiso, o que este visor no lo permita — probá abrir el archivo directo en el navegador del celular.';
-    else if(err.name === 'NotFoundError') msg += 'No se encontró ninguna cámara en el dispositivo.';
-    else msg += 'Probá con "Elegir imagen" y seleccioná una foto ya tomada.';
-    alert(msg);
-  }
-}
+// =====================================================================
+//  CAPTURA Y LECTURA DE LA FACTURA
+//  1) Foto con la cámara nativa del celular (enfoca sola y saca en alta resolución)
+//  2) Control de nitidez: si la foto salió movida, se avisa antes de leerla
+//  3) Se busca el QR de DGI: si está, RUT / tipo / serie / número / fecha / importe salen del QR (exactos)
+//  4) Si no hay QR (excepción), los datos se leen de la imagen con Gemini y se marcan para revisar
+// =====================================================================
 
-function cerrarCamara(){
-  const wrap = document.getElementById('camaraWrap');
-  wrap.style.display = 'none';
-  if(cameraStream){
-    cameraStream.getTracks().forEach(t=>t.stop());
-    cameraStream = null;
-  }
-}
+// Nitidez mínima (0 a 1). Por debajo se avisa que la foto está movida.
+// Si avisa de más o de menos, ajustar este número (ver el valor en la consola: "Nitidez foto").
+const UMBRAL_NITIDEZ = 0.30;
+const MAX_LADO_ENVIO = 1800;   // resolución de la imagen que se manda a Gemini y se guarda
+const CALIDAD_JPEG = 0.82;
 
-async function capturarFoto(){
-  const video = document.getElementById('video');
-  const canvas = document.getElementById('canvas');
-  const maxDim = 1280;
-  let w = video.videoWidth, h = video.videoHeight;
-  if(w > h && w > maxDim){ h = Math.round(h * maxDim/w); w = maxDim; }
-  else if(h > maxDim){ w = Math.round(w * maxDim/h); h = maxDim; }
-  canvas.width = w; canvas.height = h;
-  canvas.getContext('2d').drawImage(video, 0, 0, w, h);
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.65);
-  cerrarCamara();
-  await procesarImagen(dataUrl.split(',')[1], 'image/jpeg', 'Foto tomada con cámara');
+let currentLectura = null;     // 'QR' o 'FOTO'
+let currentQR = null;          // datos sacados del QR
+let pendienteImagen = null;    // imagen esperando confirmación cuando la foto está borrosa
+
+function abrirCamara(){
+  document.getElementById('camInput').click();
 }
 
 function showTab(t){
@@ -566,55 +561,246 @@ function selectPill(el, group){
   el.classList.add('selected');
 }
 
-document.getElementById('fileInput').addEventListener('change', async (e)=>{
-  const file = e.target.files[0];
-  if(!file) return;
-  const resized = await resizeImage(file, 1280);
-  await procesarImagen(resized.base64, resized.mediaType, file.name || 'Foto elegida');
+['fileInput', 'camInput'].forEach(idInput => {
+  document.getElementById(idInput).addEventListener('change', async (e)=>{
+    const file = e.target.files[0];
+    if(!file) return;
+    const origen = idInput === 'camInput' ? 'Foto tomada con cámara' : (file.name || 'Foto elegida');
+    try{
+      await procesarArchivo(file, origen);
+    }catch(err){
+      console.error(err);
+      document.getElementById('statusWrap').innerHTML = `<div class="status warn">No se pudo abrir la imagen: ${escapeHtml(err.message || String(err))}</div>`;
+    }
+    e.target.value = '';
+  });
 });
 
-async function procesarImagen(base64, mediaType, nombre){
-  currentPhotoBase64 = base64;
-  currentPhotoMedia = mediaType;
-
-  const previewWrap = document.getElementById('previewWrap');
-  previewWrap.innerHTML = `<div class="preview"><img src="data:${mediaType};base64,${base64}"><div class="info">${nombre}</div></div>`;
-
-  const statusWrap = document.getElementById('statusWrap');
-  statusWrap.innerHTML = `<div class="status busy"><div class="spinner"></div> Leyendo factura...</div>`;
-  document.getElementById('formCard').style.display = 'none';
-
-  try{
-    const data = await leerFactura(base64, mediaType);
-    llenarFormulario(data);
-    statusWrap.innerHTML = `<div class="status ok">✓ Datos leídos. Revisá y confirmá antes de guardar.</div>`;
-  }catch(err){
-    console.error(err);
-    statusWrap.innerHTML = `<div class="status warn">No se pudo leer automáticamente: ${escapeHtml(err.message || String(err))}</div>`;
-    llenarFormulario({});
-  }
-  document.getElementById('formCard').style.display = 'block';
+// Carga la imagen en un canvas grande (para buscar el QR y medir nitidez)
+function cargarEnCanvas(file, maxDim){
+  return new Promise((resolve, reject)=>{
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = ()=>{
+      let w = img.naturalWidth, h = img.naturalHeight;
+      const k = Math.min(1, maxDim / Math.max(w, h));
+      w = Math.round(w * k); h = Math.round(h * k);
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      c.getContext('2d').drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(url);
+      resolve(c);
+    };
+    img.onerror = ()=>{ URL.revokeObjectURL(url); reject(new Error('formato de imagen no soportado')); };
+    img.src = url;
+  });
 }
 
-function resizeImage(file, maxDim){
-  return new Promise((resolve, reject)=>{
-    const img = new Image();
-    const reader = new FileReader();
-    reader.onload = (e)=>{ img.src = e.target.result; };
-    reader.onerror = reject;
-    img.onload = ()=>{
-      let w = img.width, h = img.height;
-      if(w > h && w > maxDim){ h = Math.round(h * maxDim/w); w = maxDim; }
-      else if(h > maxDim){ w = Math.round(w * maxDim/h); h = maxDim; }
-      const canvas = document.createElement('canvas');
-      canvas.width = w; canvas.height = h;
-      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.65);
-      resolve({ base64: dataUrl.split(',')[1], mediaType: 'image/jpeg' });
-    };
-    img.onerror = reject;
-    reader.readAsDataURL(file);
+function canvasReducido(src, maxDim){
+  const k = Math.min(1, maxDim / Math.max(src.width, src.height));
+  if(k === 1) return src;
+  const c = document.createElement('canvas');
+  c.width = Math.round(src.width * k); c.height = Math.round(src.height * k);
+  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+  return c;
+}
+
+// ---- Nitidez: fuerza de los bordes del texto en 4 direcciones, relativa al contraste.
+// Una foto movida pierde los bordes en la dirección del movimiento, por eso se toma la peor.
+function medirNitidez(src){
+  const c = canvasReducido(src, 1000);
+  const { width: w, height: h } = c;
+  const d = c.getContext('2d').getImageData(0, 0, w, h).data;
+  const g = new Float32Array(w * h);
+  const histo = new Uint32Array(256);
+  for(let i = 0, j = 0; i < g.length; i++, j += 4){
+    g[i] = 0.299*d[j] + 0.587*d[j+1] + 0.114*d[j+2];
+    histo[Math.min(255, g[i] | 0)]++;
+  }
+  // contraste: rango entre percentil 2 y 98 del brillo
+  const perc = q => { let acc = 0, lim = q * g.length; for(let v = 0; v < 256; v++){ acc += histo[v]; if(acc >= lim) return v; } return 255; };
+  const contraste = Math.max(30, perc(0.98) - perc(0.02));
+  // promedio del 2% de bordes más fuertes, por dirección (con histograma, sin ordenar)
+  const dirs = [[1,0,1],[0,1,1],[1,1,Math.SQRT2],[-1,1,Math.SQRT2]];
+  const fuerzas = dirs.map(([dx, dy, div]) => {
+    const hb = new Float64Array(512), cnt = new Uint32Array(512);
+    let total = 0;
+    for(let y = 1; y < h-1; y++){
+      const fila = y*w;
+      for(let x = 1; x < w-1; x++){
+        const i = fila + x;
+        const v = Math.abs(g[i + dy*w + dx] - g[i]) / div;
+        const b = Math.min(511, (v * 2) | 0);
+        hb[b] += v; cnt[b]++; total++;
+      }
+    }
+    let n = Math.max(1, Math.floor(total * 0.02)), suma = 0, tomados = 0;
+    for(let b = 511; b >= 0 && tomados < n; b--){
+      if(!cnt[b]) continue;
+      const k = Math.min(cnt[b], n - tomados);
+      suma += hb[b] / cnt[b] * k; tomados += k;
+    }
+    return suma / tomados;
   });
+  return Math.min(...fuerzas) / contraste;
+}
+
+// ---- Búsqueda del QR ----
+async function buscarQR(canvas){
+  const textos = [];
+  // a) Detector nativo del navegador (Chrome/Android)
+  if('BarcodeDetector' in window){
+    try{
+      const det = new BarcodeDetector({ formats: ['qr_code'] });
+      const res = await det.detect(canvas);
+      res.forEach(r => r.rawValue && textos.push(r.rawValue));
+    }catch(e){ console.warn('BarcodeDetector no disponible', e); }
+  }
+  // b) jsQR (funciona también en iPhone): imagen entera, mitad de abajo y en distintos tamaños
+  if(!textos.length && typeof jsQR === 'function'){
+    const intentos = [];
+    for(const lado of [1600, 1100, 2400]){
+      const c = canvasReducido(canvas, lado);
+      intentos.push([c, 0, 0, c.width, c.height]);                              // entera
+      intentos.push([c, 0, Math.floor(c.height*0.45), c.width, Math.ceil(c.height*0.55)]); // abajo
+      intentos.push([c, 0, 0, c.width, Math.ceil(c.height*0.55)]);              // arriba
+    }
+    for(const [c, x, y, w, h] of intentos){
+      const img = c.getContext('2d').getImageData(x, y, w, h);
+      const r = jsQR(img.data, w, h, { inversionAttempts: 'attemptBoth' });
+      if(r && r.data){ textos.push(r.data); break; }
+    }
+  }
+  for(const t of textos){
+    const datos = interpretarQR(t);
+    if(datos) return datos;
+    console.warn('QR encontrado pero no es de DGI / no se pudo interpretar:', t);
+  }
+  return null;
+}
+
+// Tipos de CFE más comunes
+const TIPOS_CFE = {
+  101:'e-Ticket', 102:'Nota de Crédito de e-Ticket', 103:'Nota de Débito de e-Ticket',
+  111:'e-Factura', 112:'Nota de Crédito de e-Factura', 113:'Nota de Débito de e-Factura',
+  121:'e-Factura Exportación', 122:'Nota de Crédito de e-Factura Exportación', 123:'Nota de Débito de e-Factura Exportación',
+  131:'e-Ticket Venta por Cuenta Ajena', 141:'e-Factura Venta por Cuenta Ajena',
+  151:'e-Boleta de entrada', 181:'e-Remito', 182:'e-Resguardo',
+  201:'e-Ticket Contingencia', 202:'Nota de Crédito de e-Ticket Contingencia', 203:'Nota de Débito de e-Ticket Contingencia',
+  211:'e-Factura Contingencia', 212:'Nota de Crédito de e-Factura Contingencia', 213:'Nota de Débito de e-Factura Contingencia'
+};
+
+// El QR de un CFE es un link a la consulta de DGI con los datos separados por coma:
+// RUT emisor, tipo de CFE, serie, número, monto total, fecha, código de seguridad.
+// Se interpreta "por forma" de cada dato para tolerar pequeñas variaciones entre emisores.
+function interpretarQR(texto){
+  if(!/dgi\.gub\.uy/i.test(texto) && !/\b\d{12}\b/.test(texto)) return null;
+  let q = texto;
+  const iq = texto.indexOf('?');
+  if(iq >= 0) q = texto.slice(iq + 1);
+  try{ q = decodeURIComponent(q); }catch(e){}
+  const partes = q.split(/[,;&|]/).map(s => s.replace(/^[A-Za-z]+=/, '').trim()).filter(Boolean);
+
+  const out = { rut:null, tipo:null, serie:null, numero:null, importe:null, fecha:null, texto };
+  let i = 0;
+  // RUT: primer bloque de 12 dígitos con dígito verificador válido
+  for(; i < partes.length; i++){ const r = rut12(partes[i]); if(/^\d{12}$/.test(partes[i]) && rutValido(r)){ out.rut = r; i++; break; } }
+  if(!out.rut) return null;
+  // Tipo de CFE: 3 dígitos
+  if(/^\d{3}$/.test(partes[i] || '')){ out.tipo = +partes[i]; i++; }
+  // Serie: 1 o 2 letras (puede venir pegada al número, ej. "A12345")
+  let p = partes[i] || '';
+  let m = p.match(/^([A-Za-z]{1,2})(\d+)?$/);
+  if(m){ out.serie = m[1].toUpperCase(); i++; if(m[2]) out.numero = String(+m[2]); }
+  // Número
+  if(!out.numero && /^\d{1,8}$/.test(partes[i] || '')){ out.numero = String(+partes[i]); i++; }
+  // Monto y fecha: se buscan en lo que queda
+  for(; i < partes.length; i++){
+    const s = partes[i];
+    let f = s.match(/^(\d{2})\/(\d{2})\/(\d{4})$/) || s.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+    if(f && !out.fecha){ out.fecha = `${f[3]}-${f[2]}-${f[1]}`; continue; }
+    f = s.match(/^(\d{4})-?(\d{2})-?(\d{2})(T.*)?$/);
+    if(f && !out.fecha && +f[2] >= 1 && +f[2] <= 12){ out.fecha = `${f[1]}-${f[2]}-${f[3]}`; continue; }
+    if(out.importe === null && /^-?\d+([.,]\d{1,4})?$/.test(s)){ out.importe = parseFloat(s.replace(',', '.')); continue; }
+  }
+  if(!out.numero || out.importe === null) return null;
+  out.tipoNombre = TIPOS_CFE[out.tipo] || (out.tipo ? `CFE tipo ${out.tipo}` : '');
+  out.esNotaCredito = [102,112,122,202,212].includes(out.tipo);
+  return out;
+}
+
+async function procesarArchivo(file, nombre){
+  resetEstadoLectura();
+  const statusWrap = document.getElementById('statusWrap');
+  statusWrap.innerHTML = `<div class="status busy"><div class="spinner"></div> Revisando la foto...</div>`;
+  document.getElementById('formCard').style.display = 'none';
+
+  const grande = await cargarEnCanvas(file, 2600);
+  const qr = await buscarQR(grande);
+  const nitidez = medirNitidez(grande);
+  console.log('Nitidez foto:', nitidez.toFixed(3), '| QR:', qr ? qr.texto : 'no encontrado');
+
+  const envio = canvasReducido(grande, MAX_LADO_ENVIO);
+  const base64 = envio.toDataURL('image/jpeg', CALIDAD_JPEG).split(',')[1];
+
+  const previewWrap = document.getElementById('previewWrap');
+  previewWrap.innerHTML = `<div class="preview"><img src="data:image/jpeg;base64,${base64}" onclick="this.classList.toggle('grande')"><div class="info">${escapeHtml(nombre)}<br><span style="font-size:11.5px;">Tocá la imagen para agrandarla</span></div></div>`;
+
+  // Foto movida y sin QR: conviene sacarla de nuevo antes de leer números
+  if(!qr && nitidez < UMBRAL_NITIDEZ){
+    pendienteImagen = { base64, nombre, qr };
+    statusWrap.innerHTML = `<div class="status warn" style="display:block;">
+      <b>⚠️ La foto salió movida o borrosa</b> y así los números se leen mal.<br>
+      Apoyá los codos o el celular, esperá a que enfoque y sacala de nuevo. Que se vea entera, con el código QR.
+      <div class="camrow" style="margin-top:10px;">
+        <button class="btn-cam btn-cam-primary" onclick="abrirCamara()">📷 Sacar de nuevo</button>
+        <button class="btn-cam" onclick="seguirConFotoBorrosa()">Usar igual</button>
+      </div></div>`;
+    return;
+  }
+  await procesarImagen(base64, 'image/jpeg', nombre, qr, nitidez < UMBRAL_NITIDEZ);
+}
+
+async function seguirConFotoBorrosa(){
+  if(!pendienteImagen) return;
+  const { base64, nombre, qr } = pendienteImagen;
+  pendienteImagen = null;
+  await procesarImagen(base64, 'image/jpeg', nombre, qr, true);
+}
+
+async function procesarImagen(base64, mediaType, nombre, qr, borrosa){
+  currentPhotoBase64 = base64;
+  currentPhotoMedia = mediaType;
+  currentQR = qr || null;
+  currentLectura = qr ? 'QR' : 'FOTO';
+
+  const statusWrap = document.getElementById('statusWrap');
+  statusWrap.innerHTML = `<div class="status busy"><div class="spinner"></div> ${qr ? 'QR leído. Completando el resto de los datos...' : 'Leyendo factura...'}</div>`;
+
+  let data = {}, errorLectura = null;
+  try{
+    data = await leerFactura(base64, mediaType);
+  }catch(err){
+    console.error(err);
+    errorLectura = err;
+  }
+  llenarFormulario(data, qr);
+
+  let msg;
+  if(qr){
+    msg = `<div class="status ok" style="display:block;">✓ <b>Datos tomados del QR de DGI</b>${qr.tipoNombre ? ' (' + escapeHtml(qr.tipoNombre) + ')' : ''}: RUT, número, fecha e importe son exactos.<br>Revisá proveedor, moneda, origen, sector y método.</div>`;
+    if(qr.esNotaCredito) msg += `<div class="status warn" style="display:block; margin-top:8px;">⚠️ Es una <b>nota de crédito</b>.</div>`;
+  } else {
+    const NOMBRES_CAMPO = { proveedor:'proveedor', rut:'RUT', numero_factura:'número', fecha:'fecha', moneda:'moneda', importe_total:'importe' };
+    const dudosos = (Array.isArray(data.campos_dudosos) ? data.campos_dudosos : []).filter(Boolean).map(c => NOMBRES_CAMPO[c] || c);
+    msg = `<div class="status warn" style="display:block;">⚠️ <b>No se encontró el código QR</b>: los datos se leyeron de la foto${borrosa ? ' (que está borrosa)' : ''}.<br>Revisá contra la factura el <b>número, la fecha y el importe</b> (marcados en amarillo).` +
+      (dudosos.length ? `<br>Datos que no se leían bien: ${escapeHtml(dudosos.join(', '))}.` : '') + `</div>`;
+  }
+  if(errorLectura){
+    msg += `<div class="status warn" style="display:block; margin-top:8px;">No se pudo leer la imagen automáticamente: ${escapeHtml(errorLectura.message || String(errorLectura))}${qr ? '' : '. Completá los datos a mano.'}</div>`;
+  }
+  statusWrap.innerHTML = msg;
+  document.getElementById('formCard').style.display = 'block';
 }
 
 async function leerFactura(base64, mediaType){
@@ -625,10 +811,10 @@ async function leerFactura(base64, mediaType){
   "numero_factura": "número de factura, solo dígitos si es posible",
   "fecha": "fecha de emisión en formato AAAA-MM-DD (las facturas son recientes: el año actual es ${new Date().getFullYear()}; mirá bien el año impreso)",
   "moneda": "UYU o USD",
-  "importe_total": numero decimal del monto total de la factura, sin símbolo de moneda ni separador de miles (siempre positivo),
-  "tipo_comprobante": "nota_credito" si el documento es una NOTA DE CRÉDITO (dice "Nota de Crédito", "N/C", "NC", "e-Factura Nota de Crédito", "Nota de Crédito de e-Factura" o "Nota de Crédito de e-Ticket", o el tipo de CFE es 102 o 112); si no, "factura"
+  "importe_total": numero decimal del monto total de la factura, sin símbolo de moneda ni separador de miles,
+  "campos_dudosos": ["lista con los nombres de los campos de arriba que no se leen con claridad en la imagen (borrosos, cortados, tapados); lista vacía si todo se lee bien"]
 }
-Si algún dato no es legible, poné null en ese campo. Si el nombre del proveedor aparece tachado o hay dos nombres (razón social y nombre de fantasía), priorizá la razón social asociada al RUT, no el nombre comercial.`;
+Si algún dato no es legible, poné null en ese campo y agregalo a campos_dudosos. No adivines dígitos: si un número no se ve claro, marcalo como dudoso. Si el nombre del proveedor aparece tachado o hay dos nombres (razón social y nombre de fantasía), priorizá la razón social asociada al RUT, no el nombre comercial.`;
 
   const apiKey = getApiKey();
   if(!apiKey) throw new Error('Falta configurar la clave de API de Gemini.');
@@ -663,24 +849,42 @@ Si algún dato no es legible, poné null en ese campo. Si el nombre del proveedo
   throw new Error(errores.join(' | '));
 }
 
-function llenarFormulario(data){
+function marcarCampo(id, fuente){
+  const el = document.getElementById(id);
+  el.classList.remove('campo-qr', 'campo-revisar');
+  if(fuente) el.classList.add(fuente === 'QR' ? 'campo-qr' : 'campo-revisar');
+}
+
+function llenarFormulario(data, qr){
+  data = data || {};
+  // Con QR, los datos clave salen del QR; la foto solo completa lo que el QR no trae
+  const rut     = qr ? qr.rut : (data.rut || '');
+  const numero  = qr ? qr.numero : (data.numero_factura || '');
+  const fecha   = qr && qr.fecha ? qr.fecha : (data.fecha || '');
+  const importe = qr ? qr.importe : (data.importe_total || '');
+
   document.getElementById('fProveedor').value = data.proveedor || '';
   mostrarMetodoAcordado();
-  document.getElementById('fRut').value = data.rut || '';
-  cruzarRutConBase('foto');
-  document.getElementById('fNumero').value = data.numero_factura || '';
-  document.getElementById('fFecha').value = data.fecha || '';
+  document.getElementById('fRut').value = rut || '';
+  cruzarRutConBase(qr ? 'qr' : 'foto');
+  document.getElementById('fNumero').value = numero || '';
+  document.getElementById('fFecha').value = fecha || '';
   mostrarAvisoFecha();
   document.getElementById('fMoneda').value = (data.moneda === 'USD') ? 'USD' : 'UYU';
-  const esNC = String(data.tipo_comprobante || '').toLowerCase().indexOf('credito') !== -1 || String(data.tipo_comprobante || '').toLowerCase().indexOf('crédito') !== -1;
-  document.getElementById('fTipo').value = esNC ? 'Nota de crédito' : 'Factura';
-  const imp = parseFloat(data.importe_total);
-  document.getElementById('fImporte').value = isNaN(imp) ? '' : Math.abs(imp);
-  mostrarAvisoTipo();
+  document.getElementById('fImporte').value = (importe === null || importe === undefined) ? '' : importe;
   document.getElementById('fSector').value = '';
   document.getElementById('fMetodo').value = '';
-  document.getElementById('fComentario').value = '';
+  document.getElementById('fComentario').value = (qr && qr.esNotaCredito) ? 'Nota de crédito' : '';
   document.querySelectorAll('#formCard .pill').forEach(p=>p.classList.remove('selected'));
+
+  const f = qr ? 'QR' : 'FOTO';
+  ['fRut', 'fNumero', 'fImporte'].forEach(id => marcarCampo(id, f));
+  marcarCampo('fFecha', qr && qr.fecha ? 'QR' : 'FOTO');
+}
+
+function resetEstadoLectura(){
+  currentLectura = null; currentQR = null; pendienteImagen = null;
+  ['fRut', 'fNumero', 'fImporte', 'fFecha'].forEach(id => marcarCampo(id, null));
 }
 
 function resetForm(){
@@ -689,6 +893,8 @@ function resetForm(){
   document.getElementById('statusWrap').innerHTML = '';
   currentPhotoBase64 = null;
   document.getElementById('fileInput').value = '';
+  document.getElementById('camInput').value = '';
+  resetEstadoLectura();
 }
 
 // ---- Control de fecha: avisa si no es del mes actual o del anterior ----
@@ -703,15 +909,6 @@ function controlarFecha(v){
   if(meses > 1) return `La fecha de la factura (${txt}) no es de este mes ni del anterior.`;
   return '';
 }
-// ---- Notas de crédito: se guardan con el importe en negativo ----
-function esNotaCredito(){ return document.getElementById('fTipo').value === 'Nota de crédito'; }
-function mostrarAvisoTipo(){
-  const el = document.getElementById('tipoHint');
-  if(!el) return;
-  el.innerHTML = esNotaCredito()
-    ? '<span style="color:var(--warn-ink); font-weight:600;">⚠️ Es una nota de crédito: el importe se va a guardar en negativo.</span>'
-    : '';
-}
 function mostrarAvisoFecha(){
   const el = document.getElementById('fechaHint');
   if(!el) return;
@@ -725,7 +922,7 @@ async function guardarFactura(){
   const proveedor = document.getElementById('fProveedor').value.trim();
   const importe = document.getElementById('fImporte').value;
 
-  if(!origen){ alert('Elegí el origen: Hotel, Polo Bamba u Hotel y PB.'); return; }
+  if(!origen){ alert('Elegí el origen: Bar Americano u Hotel.'); return; }
   if(!proveedor){ alert('Falta el proveedor.'); return; }
   if(!importe){ alert('Falta el importe.'); return; }
   if(!document.getElementById('fMetodo').value){ alert('Elegí el método de pago (Crédito, Transferencia, Caja Chica...).'); document.getElementById('fMetodo').focus(); return; }
@@ -745,11 +942,14 @@ async function guardarFactura(){
     numero: document.getElementById('fNumero').value.trim(),
     fecha: document.getElementById('fFecha').value,
     moneda: document.getElementById('fMoneda').value,
-    importe: Math.abs(parseFloat(importe)) * (esNotaCredito() ? -1 : 1),
+    importe: parseFloat(importe),
     sector: document.getElementById('fSector').value.trim(),
     metodo: document.getElementById('fMetodo').value,
-    comentario: (esNotaCredito() && !/nota de cr[eé]dito/i.test(document.getElementById('fComentario').value) ? 'Nota de crédito. ' : '') + document.getElementById('fComentario').value.trim(),
+    comentario: document.getElementById('fComentario').value.trim(),
     foto: currentPhotoBase64 || null,
+    lectura: currentLectura || 'MANUAL',            // 'QR' = datos del QR de DGI · 'FOTO' = leídos de la imagen
+    tipo_cfe: currentQR ? (currentQR.tipoNombre || '') : '',
+    serie: currentQR ? (currentQR.serie || '') : '',
     creado: new Date().toISOString()
   };
 
@@ -819,7 +1019,7 @@ async function renderLista(){
   tbody.innerHTML = regs.map(r=>`
     <tr>
       <td>${r.fecha || '—'}</td>
-      <td><span class="origen-tag ${r.origen==='HOTEL'?'origen-hotel':(r.origen==='HOTEL Y PB'?'origen-ambos':'origen-bar')}">${r.origen}</span></td>
+      <td><span class="origen-tag ${r.origen==='HOTEL'?'origen-hotel':'origen-bar'}">${r.origen}</span></td>
       <td>${escapeHtml(r.proveedor)}</td>
       <td>${escapeHtml(r.numero||'—')}</td>
       <td class="num">${r.moneda} ${Number(r.importe).toLocaleString('es-UY',{minimumFractionDigits:2})}</td>
@@ -856,7 +1056,7 @@ async function descargarCSV(){
   const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = url; a.download = 'facturas_hotel_montevideo.csv';
+  a.href = url; a.download = 'facturas_smart_hotel.csv';
   a.click();
   URL.revokeObjectURL(url);
 }
