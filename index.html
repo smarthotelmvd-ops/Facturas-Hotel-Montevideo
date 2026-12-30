@@ -161,15 +161,15 @@
     <div class="card">
       <div class="foto">
         <svg width="130" height="130" viewBox="0 0 150 150" aria-hidden="true"><circle cx="75" cy="75" r="72" fill="#f3ead8"/><path d="M46 28h52l12 12v82l-8-6-8 6-8-6-8 6-8-6-8 6-8-6-8 6z" fill="#fff" stroke="#243a5a" stroke-width="3" stroke-linejoin="round"/><path d="M57 50h34M57 62h42M57 74h28" stroke="#b59c6a" stroke-width="4" stroke-linecap="round"/><path d="M58 86h16v16H58zM80 86h6v6h-6zM90 86h8v5h-8zM80 96h9v6h-9zM93 95h5v7h-5z" fill="#243a5a"/><path d="M28 50V30h20M122 50V30h-20M28 104v20h20M122 104v20h-20" fill="none" stroke="#b59c6a" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <div><h2>Sacale una foto a la factura</h2>
-          <p class="sub" style="margin:6px 0 14px;">Apoyada en la mesa, entera, con buena luz y con el <b>código QR</b> a la vista. Esperá a que la cámara enfoque.</p>
+        <div><h2>Sacale una foto o subí el PDF</h2>
+          <p class="sub" style="margin:6px 0 14px;">Si es foto: apoyada en la mesa, entera, con buena luz y con el <b>código QR</b> a la vista. Esperá a que la cámara enfoque.</p>
           <div class="camrow">
             <button class="btn-cam btn-cam-primary" id="btnCamara" onclick="abrirCamara()">Sacar foto</button>
-            <button class="btn-cam" onclick="document.getElementById('fileInput').click()">Elegir imagen</button>
+            <button class="btn-cam" onclick="document.getElementById('fileInput').click()">Elegir foto o PDF</button>
           </div></div>
       </div>
       <input type="file" id="camInput" accept="image/*" capture="environment">
-      <input type="file" id="fileInput" accept="image/*">
+      <input type="file" id="fileInput" accept="image/*,application/pdf,.pdf">
       <div id="previewWrap"></div>
       <div id="statusWrap"></div>
     </div>
@@ -661,16 +661,95 @@ function selectPill(el, group){
   document.getElementById(idInput).addEventListener('change', async (e)=>{
     const file = e.target.files[0];
     if(!file) return;
-    const origen = idInput === 'camInput' ? 'Foto tomada con cámara' : (file.name || 'Foto elegida');
+    const origen = idInput === 'camInput' ? 'Foto tomada con cámara' : (file.name || 'Archivo elegido');
     try{
       await procesarArchivo(file, origen);
     }catch(err){
       console.error(err);
-      document.getElementById('statusWrap').innerHTML = `<div class="status warn">No se pudo abrir la imagen: ${escapeHtml(err.message || String(err))}</div>`;
+      document.getElementById('statusWrap').innerHTML = `<div class="status warn">No se pudo abrir el archivo: ${escapeHtml(err.message || String(err))}</div>`;
     }
     e.target.value = '';
   });
 });
+
+// ================= PDF =================
+// El PDF se convierte en imagen acá mismo, y después sigue el mismo camino que una foto.
+const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/';
+const MAX_PAG_LEER = 12;      // páginas en las que se busca el QR
+const MAX_PAG_GUARDAR = 3;    // páginas que quedan guardadas en la foto
+let pdfjsCargando = null;
+function esPDF(file){ return file.type === 'application/pdf' || /\.pdf$/i.test(file.name || ''); }
+function cargarPdfjs(){   // se descarga recién la primera vez que alguien elige un PDF
+  if(!pdfjsCargando) pdfjsCargando = new Promise((ok, mal) => {
+    const e = document.createElement('script');
+    e.src = PDFJS + 'legacy/build/pdf.min.js';
+    e.onload = () => { pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + 'legacy/build/pdf.worker.min.js'; ok(pdfjsLib); };
+    e.onerror = () => { pdfjsCargando = null; e.remove(); mal(new Error('no se pudo cargar el lector de PDF. Revisá la conexión y probá de nuevo.')); };
+    document.head.appendChild(e);
+  });
+  return pdfjsCargando;
+}
+async function paginasDePDF(file){
+  const lib = await cargarPdfjs();
+  let doc;
+  try{
+    doc = await lib.getDocument({ data: await file.arrayBuffer(), isEvalSupported:false, cMapUrl:PDFJS + 'cmaps/', cMapPacked:true, standardFontDataUrl:PDFJS + 'standard_fonts/' }).promise;
+  }catch(err){
+    throw new Error(err && err.name === 'PasswordException' ? 'el PDF tiene contraseña. Abrilo, sacale una captura y subila como foto.' : 'el PDF está dañado o no es un PDF.');
+  }
+  const paginas = [], total = doc.numPages;
+  try{
+    for(let n = 1; n <= Math.min(total, MAX_PAG_LEER); n++){
+      const p = await doc.getPage(n), v = p.getViewport({ scale:1 });
+      const vista = p.getViewport({ scale: 2400 / Math.max(v.width, v.height) });
+      const c = document.createElement('canvas');
+      c.width = Math.round(vista.width); c.height = Math.round(vista.height);
+      await p.render({ canvasContext:c.getContext('2d'), viewport:vista, background:'#ffffff' }).promise;
+      const qr = await buscarQR(c);
+      // las páginas que no se van a guardar se achican enseguida, para no llenar la memoria del celular
+      paginas.push({ n, qr, canvas: qr || n <= MAX_PAG_GUARDAR ? canvasReducido(c, MAX_LADO_ENVIO) : null });
+    }
+  }finally{ doc.destroy(); }
+  return { paginas, total };
+}
+function unirPaginas(lista){   // una debajo de la otra
+  if(lista.length === 1) return lista[0];
+  const c = document.createElement('canvas');
+  c.width = Math.max(...lista.map(x => x.width));
+  c.height = lista.reduce((t, x) => t + x.height, 0) + 12 * (lista.length - 1);
+  const g = c.getContext('2d');
+  g.fillStyle = '#8a93a3'; g.fillRect(0, 0, c.width, c.height);
+  let y = 0;
+  lista.forEach(x => { g.drawImage(x, Math.round((c.width - x.width) / 2), y); y += x.height + 12; });
+  return c;
+}
+let pdfElegir = null;   // PDF con varias facturas, esperando que elijan cuál cargar
+async function procesarPDF(file, nombre){
+  const { paginas, total } = await paginasDePDF(file);
+  const facturas = [];
+  paginas.forEach(p => { if(p.qr && !facturas.some(f => f.qr.rut === p.qr.rut && f.qr.numero === p.qr.numero && f.qr.tipo === p.qr.tipo)) facturas.push(p); });
+  if(facturas.length > 1){
+    pdfElegir = { facturas, nombre };
+    document.getElementById('statusWrap').innerHTML = `<div class="status warn" style="display:block;"><b>Este PDF tiene ${facturas.length} facturas.</b> Hay que cargarlas de a una. ¿Cuál cargás ahora?
+      <div class="camrow" style="margin-top:10px;">${facturas.map((f, i) => `<button class="btn-cam" onclick="elegirDelPDF(${i})">N° ${escapeHtml(f.qr.numero)} · ${plata(f.qr.importe)}</button>`).join('')}</div>
+      <div style="margin-top:10px;">Para cargar las otras, volvé a elegir el mismo PDF.${total > MAX_PAG_LEER ? ` Tiene ${total} páginas y solo se revisaron las primeras ${MAX_PAG_LEER}.` : ''}</div></div>`;
+    return;
+  }
+  const guardar = paginas.filter(p => p.canvas);
+  const nota = guardar.length < total ? `PDF de ${total} páginas: se guardan ${guardar.length}` : total > 1 ? `PDF de ${total} páginas` : 'PDF';
+  await usarPaginas(guardar.map(p => p.canvas), facturas[0] ? facturas[0].qr : null, `${nombre} · ${nota}`);
+}
+async function elegirDelPDF(i){
+  if(!pdfElegir) return;
+  const { facturas, nombre } = pdfElegir, f = facturas[i];
+  pdfElegir = null;
+  await usarPaginas([f.canvas], f.qr, `${nombre} · página ${f.n}`);
+}
+async function usarPaginas(lista, qr, nombre){
+  const base64 = unirPaginas(lista).toDataURL('image/jpeg', CALIDAD_JPEG).split(',')[1];
+  mostrarVistaPrevia(base64, nombre);
+  await procesarImagen(base64, 'image/jpeg', nombre, qr, false);
+}
 
 // Carga la imagen en un canvas grande (para buscar el QR y medir nitidez)
 function cargarEnCanvas(file, maxDim){
@@ -828,8 +907,12 @@ function interpretarQR(texto){
 async function procesarArchivo(file, nombre){
   resetEstadoLectura();
   const statusWrap = document.getElementById('statusWrap');
-  statusWrap.innerHTML = `<div class="status busy"><div class="spinner"></div> Revisando la foto...</div>`;
+  statusWrap.innerHTML = `<div class="status busy"><div class="spinner"></div> ${esPDF(file) ? 'Abriendo el PDF...' : 'Revisando la foto...'}</div>`;
   document.getElementById('formCard').style.display = 'none';
+
+  document.getElementById('previewWrap').innerHTML = '';
+  pdfElegir = null;
+  if(esPDF(file)){ await procesarPDF(file, nombre); return; }
 
   const grande = await cargarEnCanvas(file, 2600);
   const qr = await buscarQR(grande);
@@ -839,8 +922,7 @@ async function procesarArchivo(file, nombre){
   const envio = canvasReducido(grande, MAX_LADO_ENVIO);
   const base64 = envio.toDataURL('image/jpeg', CALIDAD_JPEG).split(',')[1];
 
-  const previewWrap = document.getElementById('previewWrap');
-  previewWrap.innerHTML = `<div class="preview"><img src="data:image/jpeg;base64,${base64}" onclick="this.classList.toggle('grande')"><div class="info">${escapeHtml(nombre)}<br><span style="font-size:11.5px;">Tocá la imagen para agrandarla</span></div></div>`;
+  mostrarVistaPrevia(base64, nombre);
 
   // Foto movida y sin QR: conviene sacarla de nuevo antes de leer números
   if(!qr && nitidez < UMBRAL_NITIDEZ){
@@ -855,6 +937,11 @@ async function procesarArchivo(file, nombre){
     return;
   }
   await procesarImagen(base64, 'image/jpeg', nombre, qr, nitidez < UMBRAL_NITIDEZ);
+}
+
+function mostrarVistaPrevia(base64, nombre){
+  const previewWrap = document.getElementById('previewWrap');
+  previewWrap.innerHTML = `<div class="preview"><img src="data:image/jpeg;base64,${base64}" onclick="this.classList.toggle('grande')"><div class="info">${escapeHtml(nombre)}<br><span style="font-size:11.5px;">Tocá la imagen para agrandarla</span></div></div>`;
 }
 
 async function seguirConFotoBorrosa(){
