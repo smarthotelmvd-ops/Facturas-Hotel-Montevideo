@@ -104,6 +104,12 @@
   .tj .camrow{flex:none;} .tj .btn-cam{flex:none; min-height:44px; padding:8px 14px; font-size:14px;}
   .pq{color:var(--clay); font-weight:600;} .chip{display:inline-block; background:var(--mint); color:var(--deep); font-weight:700; font-size:13px; padding:2px 9px; border-radius:20px;}
   .ped{background:var(--mint); border-radius:12px; padding:12px 14px; margin-top:12px;}
+  .tocable{cursor:pointer;} .tocable:hover{background:#fbf6ec;}
+  #dFoto{width:min(820px,calc(100vw - 20px)); max-width:none; padding:18px;}
+  #dFoto h2{font-size:18px; overflow-wrap:anywhere;}
+  .visor{height:min(68vh,760px); margin-top:12px; border-radius:12px; background:#1a2536; overflow:auto; display:flex;}
+  .visor img{margin:auto; max-width:100%; max-height:100%; cursor:zoom-in;} .visor.grande img{max-width:none; max-height:none; width:220%; flex:none; margin:0; cursor:zoom-out;}
+  .visor p{margin:auto; padding:20px; color:#fff; text-align:center;}
   .pie{display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; margin-top:26px; padding-top:14px; border-top:1px solid var(--line); font-size:14px; color:var(--muted);}
 
   dialog{border:0; border-radius:20px; padding:26px; width:min(480px,calc(100vw - 28px)); color:var(--ink); background:#fff;}
@@ -266,6 +272,12 @@
 
   <div class="pie"><span id="baseInfo"></span><button class="link" onclick="toggleConfig()">Configuración de este dispositivo</button></div>
 </div>
+
+<dialog id="dFoto" aria-labelledby="tFoto">
+  <h2 id="tFoto"></h2><p id="sFoto" style="font-size:14px;"></p>
+  <div class="visor" id="visor"><p id="mFoto"></p><img id="iFoto" alt="Foto de la factura" hidden></div>
+  <div class="btnrow"><a class="btn btn-secondary" id="aFoto" target="_blank" rel="noopener" style="text-align:center; text-decoration:none; color:inherit;">Abrir en Drive</a><button type="button" class="btn btn-primary" onclick="cerrar(this)">Cerrar</button></div>
+</dialog>
 
 <dialog id="dIngreso" aria-labelledby="tIngreso"><form onsubmit="ingresarAdmin(event)">
   <h2 id="tIngreso">Administración</h2><p>Con la contraseña podés editar y ver los avisos.</p>
@@ -1143,7 +1155,7 @@ const dia = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-$
 function pintarHoy(){
   const h = FACTURAS.filter(r => r.cargada.startsWith(dia(new Date()))).sort((a,b) => b.cargada.localeCompare(a.cargada));
   $id('hoyN').textContent = h.length === 1 ? '1 factura' : `${h.length} facturas`;
-  $id('hoyLista').innerHTML = h.map(r => `<li><div><b>${escapeHtml(r.proveedor)}</b><small>${escapeHtml(r.cargada.slice(11,16))} · ${r.numero ? 'N° ' + escapeHtml(r.numero) : 'Sin número'} · ${escapeHtml(r.origen)}</small></div><b>${escapeHtml(r.moneda)} ${plata(r.importe)}</b></li>`).join('')
+  $id('hoyLista').innerHTML = h.map(r => `<li class="tocable" data-ver="${escapeHtml(r.id)}"><div><b>${escapeHtml(r.proveedor)}</b><small>${escapeHtml(r.cargada.slice(11,16))} · ${r.numero ? 'N° ' + escapeHtml(r.numero) : 'Sin número'} · ${escapeHtml(r.origen)}</small></div><b>${escapeHtml(r.moneda)} ${plata(r.importe)}</b></li>`).join('')
     || '<li class="mu">Todavía no se cargó ninguna hoy.</li>';
 }
 
@@ -1197,7 +1209,7 @@ function pintarRevisar(){
     + (L.length > 50 ? `<li class="mu">Y ${L.length - 50} más. Van apareciendo a medida que resolvés estas.</li>` : '') || '<li class="mu">No hay nada raro.</li>';
   sumarAvisos();
 }
-function linkFoto(r){ return /^https:\/\//.test(r.foto || '') ? ` · <a href="${escapeHtml(r.foto)}" target="_blank" rel="noopener" style="color:var(--forest); font-weight:700;">Foto</a>` : ''; }
+function linkFoto(r){ return tieneFoto(r) ? ` · <button class="link" style="min-height:0; padding:0;" data-ver="${escapeHtml(r.id)}">Foto</button>` : ''; }
 function sumarAvisos(){ $id('nTotal').textContent = ['nPedidos','nBorradas','nRevisar'].reduce((s, i) => s + Number($id(i).textContent || 0), 0) || ''; }
 
 function filtradas(){
@@ -1229,8 +1241,8 @@ function dibujar(){
     if(m !== mes){ html += (mes === null ? '' : '</div>') + `<h2 class="mes">${m}</h2><div class="lista">`; mes = m; }
     const hm = `<img src="${ICONO_HM}" alt="">`, pb = `<img src="${ICONO_PB}" alt="">`;
     const ico = r.origen === 'HOTEL' ? hm : r.origen === 'HOTEL Y PB' ? hm + pb : pb;
-    const foto = /^https:\/\//.test(r.foto || '') ? `<a href="${escapeHtml(r.foto)}" target="_blank" rel="noopener">Foto</a>` : '';
-    html += `<div class="fa"><span class="ico ${r.origen === 'HOTEL Y PB' ? 'dos' : ''}">${ico}</span>
+    const foto = tieneFoto(r) ? `<button data-ver="${escapeHtml(r.id)}">Foto</button>` : '';
+    html += `<div class="fa tocable" data-ver="${escapeHtml(r.id)}"><span class="ico ${r.origen === 'HOTEL Y PB' ? 'dos' : ''}">${ico}</span>
       <div><b>${escapeHtml(r.proveedor)}</b><small>${r.numero ? 'N° ' + escapeHtml(r.numero) : 'Sin número'} · ${escapeHtml(r.metodo || 'Sin método')}</small></div>
       <div class="imp">${escapeHtml(r.moneda)} ${plata(r.importe)}<small>${escapeHtml(fechaLinda(r.fecha))}</small></div>
       <div class="acc"><small>${escapeHtml(r.origen)}${r.pedido ? ' <span class="chip">Corrección pedida</span>' : ''}</small>${foto}${tokenAdmin ? `<button class="ed" data-editar="${escapeHtml(r.id)}">Editar</button>` : r.pedido ? '' : `<button class="ed" data-pedir="${escapeHtml(r.id)}">Pedir corrección</button>`}<button class="del" data-borrar="${escapeHtml(r.id)}">Borrar</button></div></div>`;
@@ -1273,6 +1285,36 @@ async function confirmarBorrado(ev){
   }catch(e){ mostrarError('eBorrar', e.message); }
   btn.disabled = false; btn.textContent = 'Borrar';
 }
+
+// ================= VER LA FOTO (tocando la factura) =================
+function tieneFoto(r){ return /^https:\/\//.test(r.foto || ''); }
+function verFoto(r){
+  const img = $id('iFoto'), msg = $id('mFoto');
+  $id('tFoto').textContent = describirFactura(r);
+  $id('sFoto').textContent = `${fechaLinda(r.fecha)} · ${r.origen}`;
+  $id('visor').classList.remove('grande');
+  img.hidden = true; img.onload = img.onerror = null; img.removeAttribute('src');
+  msg.hidden = false;
+  $id('aFoto').hidden = !tieneFoto(r);
+  if(tieneFoto(r)){
+    $id('aFoto').href = r.foto;
+    const id = (r.foto.match(/\/d\/([\w-]+)/) || r.foto.match(/[?&]id=([\w-]+)/) || [])[1];
+    msg.textContent = 'Cargando la foto...';
+    img.onload = () => { msg.hidden = true; img.hidden = false; };
+    img.onerror = () => { msg.textContent = 'No se pudo mostrar acá. Probá con "Abrir en Drive".'; };
+    if(id) img.src = `https://drive.google.com/thumbnail?id=${id}&sz=w1600`; else img.onerror();
+  } else msg.textContent = 'Esta factura no tiene foto.';
+  $id('dFoto').showModal();
+}
+document.querySelector('.app').addEventListener('click', e => {
+  const b = e.target.closest('button, a');
+  if(b && !b.dataset.ver) return;               // Editar, Borrar, etc. hacen lo suyo
+  if(String(window.getSelection())) return;     // estaba seleccionando texto para copiar
+  const el = e.target.closest('[data-ver]');
+  const r = el && FACTURAS.find(x => x.id === el.dataset.ver);
+  if(r) verFoto(r);
+});
+$id('visor').addEventListener('click', e => { if(e.target.id === 'iFoto') $id('visor').classList.toggle('grande'); });
 
 // ================= PEDIR UNA CORRECCIÓN =================
 function abrirPedido(){
