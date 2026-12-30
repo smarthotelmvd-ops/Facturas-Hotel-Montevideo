@@ -105,11 +105,15 @@
   .pq{color:var(--clay); font-weight:600;} .chip{display:inline-block; background:var(--mint); color:var(--deep); font-weight:700; font-size:13px; padding:2px 9px; border-radius:20px;}
   .ped{background:var(--mint); border-radius:12px; padding:12px 14px; margin-top:12px;}
   .tocable{cursor:pointer;} .tocable:hover{background:#fbf6ec;}
-  #dFoto{width:min(820px,calc(100vw - 20px)); max-width:none; padding:18px;}
+  #dFoto{width:min(1040px,calc(100vw - 24px)); max-width:none; padding:18px;}
   #dFoto h2{font-size:18px; overflow-wrap:anywhere;}
-  .visor{height:min(68vh,760px); margin-top:12px; border-radius:12px; background:#1a2536; overflow:auto; display:flex;}
-  .visor img{margin:auto; max-width:100%; max-height:100%; cursor:zoom-in;} .visor.grande img{max-width:none; max-height:none; width:220%; flex:none; margin:0; cursor:zoom-out;}
-  .visor p{margin:auto; padding:20px; color:#fff; text-align:center;}
+  .visor{position:relative; height:calc(100dvh - 264px); min-height:260px; margin-top:12px; border-radius:12px; background:#1a2536; overflow:hidden; touch-action:none; user-select:none; -webkit-user-select:none; cursor:grab;}
+  .visor.moviendo{cursor:grabbing;}
+  .visor img{position:absolute; left:50%; top:50%; max-width:none; max-height:none; pointer-events:none; will-change:transform;}
+  .visor p{position:absolute; inset:0; display:grid; place-content:center; padding:20px; color:#fff; text-align:center;}
+  .zoom{display:flex; justify-content:center; gap:6px; margin-top:10px;}
+  .zoom button{min-width:54px; height:44px; padding:0 14px; border:0; border-radius:11px; background:var(--mint); white-space:nowrap; font-weight:700; font-size:14px; color:var(--deep);} .zoom button:hover{background:#eadcbf;}
+  .zoom .sig{font-size:25px; line-height:1;}
   .pie{display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; margin-top:26px; padding-top:14px; border-top:1px solid var(--line); font-size:14px; color:var(--muted);}
 
   dialog{border:0; border-radius:20px; padding:26px; width:min(480px,calc(100vw - 28px)); color:var(--ink); background:#fff;}
@@ -117,6 +121,8 @@
   dialog h2{font-size:23px; font-weight:800; margin:0 0 4px;} dialog p{margin:0; color:var(--muted);}
   .err{color:var(--clay) !important; font-weight:600; margin-top:12px !important;}
   @media(max-width:560px){
+    #dFoto{width:100vw; height:100dvh; max-height:none; margin:0; border-radius:0; padding:14px 12px;}
+    #dFoto[open]{display:flex; flex-direction:column;} #dFoto .visor{flex:1; height:auto;} #dFoto .btnrow{margin-top:0;} .zoom button{padding:0 11px;} #dFoto .btn{margin-top:12px;}
     .foto{grid-template-columns:1fr; text-align:center;} .foto svg{margin:auto;}
     .top h1{font-size:25px;} .top .w{gap:14px 18px;}
     .fa{padding:14px; gap:4px 11px;} .acc{gap:2px;} .acc small{padding-left:0; font-size:12.5px; white-space:normal;} .acc button,.acc a{padding:4px 8px; font-size:13px;} .tab{font-size:14px; padding:6px;} .tab em{padding:1px 7px; min-width:22px; font-size:13px;} .tot{grid-template-columns:auto 1fr; padding:14px 16px;} .tot b{font-size:19px;} .card{padding:18px;}
@@ -275,7 +281,8 @@
 
 <dialog id="dFoto" aria-labelledby="tFoto">
   <h2 id="tFoto"></h2><p id="sFoto" style="font-size:14px;"></p>
-  <div class="visor" id="visor"><p id="mFoto"></p><img id="iFoto" alt="Foto de la factura" hidden></div>
+  <div class="visor" id="visor"><p id="mFoto"></p><img id="iFoto" alt="Foto de la factura" draggable="false" hidden></div>
+  <div class="zoom" id="zoom" hidden><button type="button" class="sig" data-z="menos" aria-label="Alejar">−</button><button type="button" class="sig" data-z="mas" aria-label="Acercar">+</button><button type="button" data-z="girar">Girar</button><button type="button" data-z="ver">Ver entera</button></div>
   <div class="btnrow"><a class="btn btn-secondary" id="aFoto" target="_blank" rel="noopener" style="text-align:center; text-decoration:none; color:inherit;">Abrir en Drive</a><button type="button" class="btn btn-primary" onclick="cerrar(this)">Cerrar</button></div>
 </dialog>
 
@@ -1292,17 +1299,16 @@ function verFoto(r){
   const img = $id('iFoto'), msg = $id('mFoto');
   $id('tFoto').textContent = describirFactura(r);
   $id('sFoto').textContent = `${fechaLinda(r.fecha)} · ${r.origen}`;
-  $id('visor').classList.remove('grande');
-  img.hidden = true; img.onload = img.onerror = null; img.removeAttribute('src');
+  img.hidden = $id('zoom').hidden = true; img.onload = img.onerror = null; img.removeAttribute('src');
   msg.hidden = false;
   $id('aFoto').hidden = !tieneFoto(r);
   if(tieneFoto(r)){
     $id('aFoto').href = r.foto;
     const id = (r.foto.match(/\/d\/([\w-]+)/) || r.foto.match(/[?&]id=([\w-]+)/) || [])[1];
     msg.textContent = 'Cargando la foto...';
-    img.onload = () => { msg.hidden = true; img.hidden = false; };
+    img.onload = () => { msg.hidden = true; img.hidden = $id('zoom').hidden = false; Z.giro = 0; verEntera(); };
     img.onerror = () => { msg.textContent = 'No se pudo mostrar acá. Probá con "Abrir en Drive".'; };
-    if(id) img.src = `https://drive.google.com/thumbnail?id=${id}&sz=w1600`; else img.onerror();
+    if(id) img.src = `https://drive.google.com/thumbnail?id=${id}&sz=w2400`; else img.onerror();
   } else msg.textContent = 'Esta factura no tiene foto.';
   $id('dFoto').showModal();
 }
@@ -1314,7 +1320,84 @@ document.querySelector('.app').addEventListener('click', e => {
   const r = el && FACTURAS.find(x => x.id === el.dataset.ver);
   if(r) verFoto(r);
 });
-$id('visor').addEventListener('click', e => { if(e.target.id === 'iFoto') $id('visor').classList.toggle('grande'); });
+
+// ---- Zoom de la foto: dos dedos, ruedita, doble toque, arrastrar y botones ----
+// n = cuánto se acercó (1 = foto entera); x,y = cuánto se corrió desde el centro
+const Z = { n:1, x:0, y:0, giro:0 }, ZOOM_MAX = 8;
+const dedos = new Map();
+let ultimoToque = null, seMovio = false;
+function medidas(){
+  const v = $id('visor'), i = $id('iFoto'), acostada = Z.giro % 180 !== 0;
+  const w = acostada ? i.naturalHeight : i.naturalWidth, h = acostada ? i.naturalWidth : i.naturalHeight;
+  const base = Math.min(v.clientWidth / w, v.clientHeight / h) || 1;   // escala para que entre entera
+  return { base, sobraX: Math.max(0, (w * base * Z.n - v.clientWidth) / 2), sobraY: Math.max(0, (h * base * Z.n - v.clientHeight) / 2) };
+}
+function acomodar(){
+  if($id('iFoto').hidden) return;
+  const m = medidas();
+  Z.x = Math.max(-m.sobraX, Math.min(m.sobraX, Z.x));
+  Z.y = Math.max(-m.sobraY, Math.min(m.sobraY, Z.y));
+  $id('iFoto').style.transform = `translate(-50%,-50%) translate(${Z.x}px,${Z.y}px) rotate(${Z.giro}deg) scale(${m.base * Z.n})`;
+}
+function verEntera(){ Z.n = 1; Z.x = Z.y = 0; acomodar(); }
+function acercar(n, px = 0, py = 0){   // px,py: punto que queda quieto, medido desde el centro
+  n = Math.max(1, Math.min(ZOOM_MAX, n));
+  Z.x = px - (px - Z.x) * n / Z.n; Z.y = py - (py - Z.y) * n / Z.n; Z.n = n;
+  acomodar();
+}
+function desdeCentro(x, y){ const c = $id('visor').getBoundingClientRect(); return [x - c.left - c.width / 2, y - c.top - c.height / 2]; }
+$id('zoom').addEventListener('click', e => {
+  const q = e.target.closest('button')?.dataset.z;
+  if(q === 'mas') acercar(Z.n * 1.5);
+  if(q === 'menos') acercar(Z.n / 1.5);
+  if(q === 'girar'){ Z.giro = (Z.giro + 90) % 360; verEntera(); }
+  if(q === 'ver') verEntera();
+});
+$id('visor').addEventListener('wheel', e => {
+  if($id('iFoto').hidden) return;
+  e.preventDefault();
+  const d = e.deltaY * (e.deltaMode === 1 ? 30 : 1);
+  acercar(Z.n * Math.exp(-Math.max(-150, Math.min(150, d)) * (e.ctrlKey ? .01 : .002)), ...desdeCentro(e.clientX, e.clientY));
+}, { passive:false });
+$id('visor').addEventListener('pointerdown', e => {
+  if($id('iFoto').hidden || e.button > 0) return;
+  try{ $id('visor').setPointerCapture(e.pointerId); }catch(err){}
+  if(!dedos.size) seMovio = false;
+  dedos.set(e.pointerId, { x:e.clientX, y:e.clientY, x0:e.clientX, y0:e.clientY });
+  if(dedos.size > 1) seMovio = true;
+  $id('visor').classList.add('moviendo');
+});
+$id('visor').addEventListener('pointermove', e => {
+  const p = dedos.get(e.pointerId);
+  if(!p) return;
+  if(dedos.size === 1){
+    if(Math.hypot(e.clientX - p.x0, e.clientY - p.y0) > 8) seMovio = true;
+    Z.x += e.clientX - p.x; Z.y += e.clientY - p.y;
+    p.x = e.clientX; p.y = e.clientY;
+    acomodar();
+  } else if(dedos.size === 2){
+    const [a, b] = [...dedos.values()];
+    const antes = Math.hypot(a.x - b.x, a.y - b.y) || 1, mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    p.x = e.clientX; p.y = e.clientY;
+    const nx = (a.x + b.x) / 2, ny = (a.y + b.y) / 2;
+    Z.x += nx - mx; Z.y += ny - my;
+    acercar(Z.n * Math.hypot(a.x - b.x, a.y - b.y) / antes, ...desdeCentro(nx, ny));
+  }
+});
+function soltar(e){
+  if(!dedos.delete(e.pointerId) || dedos.size) return;
+  $id('visor').classList.remove('moviendo');
+  if(e.type !== 'pointerup' || seMovio){ ultimoToque = null; return; }
+  const u = ultimoToque;
+  if(u && e.timeStamp - u.t < 350 && Math.hypot(e.clientX - u.x, e.clientY - u.y) < 35){
+    ultimoToque = null;
+    if(Z.n > 1.05) verEntera(); else acercar(3, ...desdeCentro(e.clientX, e.clientY));
+  } else ultimoToque = { t:e.timeStamp, x:e.clientX, y:e.clientY };
+}
+$id('visor').addEventListener('pointerup', soltar);
+$id('visor').addEventListener('pointercancel', soltar);
+$id('dFoto').addEventListener('close', () => { dedos.clear(); ultimoToque = null; $id('visor').classList.remove('moviendo'); });
+new ResizeObserver(acomodar).observe($id('visor'));
 
 // ================= PEDIR UNA CORRECCIÓN =================
 function abrirPedido(){
