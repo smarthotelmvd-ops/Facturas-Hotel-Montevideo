@@ -104,6 +104,8 @@
   .tj .camrow{flex:none;} .tj .btn-cam{flex:none; min-height:44px; padding:8px 14px; font-size:14px;}
   .pq{color:var(--clay); font-weight:600;} .chip{display:inline-block; background:var(--mint); color:var(--deep); font-weight:700; font-size:13px; padding:2px 9px; border-radius:20px;}
   .ped{background:var(--mint); border-radius:12px; padding:12px 14px; margin-top:12px;}
+  .nom{border:0; background:none; padding:0; font-weight:700; text-align:left; overflow-wrap:anywhere; color:inherit;}
+  .pista{margin:2px 0 0; font-size:14px; color:var(--muted);}
   .tocable{cursor:pointer;} .tocable:hover{background:#fbf6ec;}
   #dFoto{width:min(1040px,calc(100vw - 24px)); max-width:none; padding:18px;}
   #dFoto h2{font-size:18px; overflow-wrap:anywhere;}
@@ -246,7 +248,7 @@
     </div>
   </div>
 
-  <section class="bloque" id="hoy" style="margin-top:8px;"><div class="linea"><h2 class="sec" style="color:var(--ink);">Cargadas hoy</h2><span id="hoyN"></span></div><ul class="tj" id="hoyLista"></ul></section>
+  <section class="bloque" id="hoy" style="margin-top:8px;"><div class="linea"><h2 class="sec" style="color:var(--ink);">Cargadas hoy</h2><span id="hoyN"></span></div><p class="pista">Tocá una factura para ver la foto.</p><ul class="tj" id="hoyLista"></ul></section>
   <!-- ===== TAB LISTA ===== -->
   <div id="panelLista" style="display:none;">
     <div class="toolbar">
@@ -264,6 +266,7 @@
     <div class="toolbar" id="rango" hidden><label>Desde<input type="date" id="desde" onchange="pintarLista()"></label><label>Hasta<input type="date" id="hasta" onchange="pintarLista()"></label></div>
     <div class="tot soloAdmin" id="totales" hidden></div>
     <div class="linea"><span id="countLbl"></span><button class="link" onclick="descargarCSV()">Descargar CSV</button></div>
+    <p class="pista">Tocá una factura para ver la foto.</p>
     <div id="listaFacturas"></div>
     <button class="btn btn-secondary" id="btnMas" onclick="mostrarMas()" hidden>Mostrar más</button>
   </div>
@@ -1162,7 +1165,7 @@ const dia = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-$
 function pintarHoy(){
   const h = FACTURAS.filter(r => r.cargada.startsWith(dia(new Date()))).sort((a,b) => b.cargada.localeCompare(a.cargada));
   $id('hoyN').textContent = h.length === 1 ? '1 factura' : `${h.length} facturas`;
-  $id('hoyLista').innerHTML = h.map(r => `<li class="tocable" data-ver="${escapeHtml(r.id)}"><div><b>${escapeHtml(r.proveedor)}</b><small>${escapeHtml(r.cargada.slice(11,16))} · ${r.numero ? 'N° ' + escapeHtml(r.numero) : 'Sin número'} · ${escapeHtml(r.origen)}</small></div><b>${escapeHtml(r.moneda)} ${plata(r.importe)}</b></li>`).join('')
+  $id('hoyLista').innerHTML = h.map(r => `<li${tieneFoto(r) ? ` class="tocable" data-ver="${escapeHtml(r.id)}"` : ''}><div>${nombreTocable(r)}<small>${escapeHtml(r.cargada.slice(11,16))} · ${r.numero ? 'N° ' + escapeHtml(r.numero) : 'Sin número'} · ${escapeHtml(r.origen)}${tieneFoto(r) ? '' : ' · Sin foto'}</small></div><b>${escapeHtml(r.moneda)} ${plata(r.importe)}</b></li>`).join('')
     || '<li class="mu">Todavía no se cargó ninguna hoy.</li>';
 }
 
@@ -1248,11 +1251,10 @@ function dibujar(){
     if(m !== mes){ html += (mes === null ? '' : '</div>') + `<h2 class="mes">${m}</h2><div class="lista">`; mes = m; }
     const hm = `<img src="${ICONO_HM}" alt="">`, pb = `<img src="${ICONO_PB}" alt="">`;
     const ico = r.origen === 'HOTEL' ? hm : r.origen === 'HOTEL Y PB' ? hm + pb : pb;
-    const foto = tieneFoto(r) ? `<button data-ver="${escapeHtml(r.id)}">Foto</button>` : '';
-    html += `<div class="fa tocable" data-ver="${escapeHtml(r.id)}"><span class="ico ${r.origen === 'HOTEL Y PB' ? 'dos' : ''}">${ico}</span>
-      <div><b>${escapeHtml(r.proveedor)}</b><small>${r.numero ? 'N° ' + escapeHtml(r.numero) : 'Sin número'} · ${escapeHtml(r.metodo || 'Sin método')}</small></div>
+    html += `<div class="fa${tieneFoto(r) ? ' tocable" data-ver="' + escapeHtml(r.id) : ''}"><span class="ico ${r.origen === 'HOTEL Y PB' ? 'dos' : ''}">${ico}</span>
+      <div>${nombreTocable(r)}<small>${r.numero ? 'N° ' + escapeHtml(r.numero) : 'Sin número'} · ${escapeHtml(r.metodo || 'Sin método')}</small></div>
       <div class="imp">${escapeHtml(r.moneda)} ${plata(r.importe)}<small>${escapeHtml(fechaLinda(r.fecha))}</small></div>
-      <div class="acc"><small>${escapeHtml(r.origen)}${r.pedido ? ' <span class="chip">Corrección pedida</span>' : ''}</small>${foto}${tokenAdmin ? `<button class="ed" data-editar="${escapeHtml(r.id)}">Editar</button>` : r.pedido ? '' : `<button class="ed" data-pedir="${escapeHtml(r.id)}">Pedir corrección</button>`}<button class="del" data-borrar="${escapeHtml(r.id)}">Borrar</button></div></div>`;
+      <div class="acc"><small>${escapeHtml(r.origen)}${r.pedido ? ' <span class="chip">Corrección pedida</span>' : ''}${tieneFoto(r) ? '' : ' · Sin foto'}</small>${tokenAdmin ? `<button class="ed" data-editar="${escapeHtml(r.id)}">Editar</button>` : r.pedido ? '' : `<button class="ed" data-pedir="${escapeHtml(r.id)}">Pedir corrección</button>`}<button class="del" data-borrar="${escapeHtml(r.id)}">Borrar</button></div></div>`;
   });
   $id('listaFacturas').innerHTML = html + '</div>';
 }
@@ -1295,6 +1297,8 @@ async function confirmarBorrado(ev){
 
 // ================= VER LA FOTO (tocando la factura) =================
 function tieneFoto(r){ return /^https:\/\//.test(r.foto || ''); }
+// El nombre es un botón, así también se puede abrir la foto con el teclado
+function nombreTocable(r){ return tieneFoto(r) ? `<button class="nom" data-ver="${escapeHtml(r.id)}">${escapeHtml(r.proveedor)}</button>` : `<b>${escapeHtml(r.proveedor)}</b>`; }
 function verFoto(r){
   const img = $id('iFoto'), msg = $id('mFoto');
   $id('tFoto').textContent = describirFactura(r);
