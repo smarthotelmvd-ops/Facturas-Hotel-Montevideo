@@ -308,6 +308,10 @@
   <p style="font-size:14px; margin-top:6px;">Las notas de crédito van con el importe en negativo.</p>
   <div class="row2"><div><label for="xMetodo">Método de pago</label><select id="xMetodo"></select></div><div><label for="xSector">Sector</label><input type="text" id="xSector"></div></div>
   <label for="xComentario">Comentario</label><input type="text" id="xComentario">
+  <label id="xFotoLbl">Foto de la factura</label>
+  <div style="display:flex; gap:12px; align-items:center;"><img id="xFotoVer" alt="Foto nueva" hidden style="width:74px; height:92px; object-fit:cover; object-position:top; border:1px solid var(--line); border-radius:10px;"><button type="button" class="btn-cam" id="xFotoBtn" onclick="$id('xFotoArchivo').click()">Cambiar foto</button></div>
+  <input type="file" id="xFotoArchivo" accept="image/*,application/pdf,.pdf" hidden onchange="elegirFotoEdicion(this)">
+  <div id="xFotoInfo" role="status" style="font-size:14px; margin-top:8px;"></div>
   <p class="err" id="eEditar" role="alert" hidden></p>
   <div class="btnrow"><button type="button" class="btn btn-secondary" onclick="cerrar(this)">Cancelar</button><button class="btn btn-primary" id="bEditar">Guardar cambios</button></div>
 </form></dialog>
@@ -1721,7 +1725,78 @@ function abrirEdicion(){
   $id('xPedido').hidden = !p;
   $id('xPedido').textContent = p ? `${p.quien} pidió: “${p.pide}”` : '';
   mostrarError('eEditar', '');
+  limpiarFotoEdicion();
   $id('dEditar').showModal();
+}
+// ---- Cambiar la foto de una factura ya cargada ----
+let fotoEdicion = null, qrEdicion = null, turnoFoto = 0;
+function limpiarFotoEdicion(){
+  turnoFoto++; fotoEdicion = null; qrEdicion = null;
+  $id('xFotoVer').hidden = true; $id('xFotoVer').removeAttribute('src');
+  $id('xFotoInfo').innerHTML = ''; $id('xFotoArchivo').value = '';
+  $id('xFotoBtn').textContent = tieneFoto(facturaActual) ? 'Cambiar foto' : 'Agregar foto';
+  $id('bEditar').disabled = false; $id('bEditar').textContent = 'Guardar cambios';
+}
+async function elegirFotoEdicion(input){
+  const file = input.files[0];
+  if(!file) return;
+  limpiarFotoEdicion();
+  const turno = turnoFoto, info = $id('xFotoInfo'), textoAntes = currentTextoPDF;
+  mostrarError('eEditar', '');
+  info.textContent = esPDF(file) ? 'Abriendo el PDF...' : 'Revisando la foto...';
+  $id('bEditar').disabled = true;   // no guardar a medio cargar
+  try{
+    let lienzo, qr = null, aviso = '';
+    if(esPDF(file)){
+      const { paginas } = await paginasDePDF(file);
+      const nums = [...new Set(paginas.filter(p => p.qr).map(p => p.qr.rut + '|' + p.qr.numero))];
+      let usar = paginas.filter(p => p.canvas);
+      if(nums.length > 1){
+        const n = $id('xNumero').value.replace(/\D/g,'').replace(/^0+/, '');
+        usar = paginas.filter(p => p.qr && p.qr.numero === n);
+        if(!usar.length) throw new Error('el PDF tiene varias facturas y ninguna es la N° ' + (n || '(sin número)') + '. Escribí primero el número correcto o subí el PDF de esa sola.');
+      }
+      qr = (usar.find(p => p.qr) || {}).qr || null;
+      lienzo = unirPaginas(usar.map(p => p.canvas));
+    } else {
+      const grande = await cargarEnCanvas(file, 2600);
+      qr = await buscarQR(grande);
+      if(!qr && medirNitidez(grande) < UMBRAL_NITIDEZ) aviso = '⚠️ La foto parece borrosa. Fijate si se lee bien. ';
+      lienzo = canvasReducido(grande, MAX_LADO_ENVIO);
+    }
+    if(turno !== turnoFoto) return;   // cerraron o eligieron otra
+    const url = lienzo.toDataURL('image/jpeg', CALIDAD_JPEG);
+    fotoEdicion = url.split(',')[1]; qrEdicion = qr;
+    $id('xFotoVer').src = url; $id('xFotoVer').hidden = false;
+    $id('xFotoBtn').textContent = 'Elegir otra';
+    info.textContent = aviso + 'Foto nueva lista. Se cambia cuando toques Guardar cambios.';
+    compararQREdicion();
+  }catch(err){
+    if(turno !== turnoFoto) return;
+    console.error(err);
+    info.textContent = '';
+    mostrarError('eEditar', 'No se pudo usar ese archivo: ' + err.message);
+  }finally{
+    currentTextoPDF = textoAntes;
+    if(turno === turnoFoto){ $id('bEditar').disabled = false; input.value = ''; }
+  }
+}
+function importeQR(q){ return q.esNotaCredito ? -Math.abs(q.importe) : q.importe; }
+function compararQREdicion(){
+  const q = qrEdicion;
+  if(!q) return;
+  const dif = rut12($id('xRut').value) !== q.rut || $id('xNumero').value.replace(/\D/g,'').replace(/^0+/, '') !== q.numero || Number($id('xImporte').value) !== importeQR(q);
+  if(!dif){ $id('xFotoInfo').append(' ✓ El QR coincide con los datos.'); return; }
+  const d = document.createElement('div');
+  d.className = 'status warn'; d.style.cssText = 'display:block; margin-top:8px;';
+  d.innerHTML = `⚠️ El QR de esta foto dice otra cosa: <b>N° ${escapeHtml(q.numero)}, ${plata(importeQR(q))}, RUT ${escapeHtml(q.rut)}</b>.
+    <div style="margin-top:8px;"><button type="button" class="btn-cam" onclick="usarQREdicion(this)">Usar esos datos</button></div>`;
+  $id('xFotoInfo').append(d);
+}
+function usarQREdicion(btn){
+  const q = qrEdicion;
+  $id('xRut').value = q.rut; $id('xNumero').value = q.numero; $id('xImporte').value = importeQR(q);
+  btn.closest('.status').innerHTML = '✓ Puse el RUT, el número y el importe del QR. <b>Revisá la fecha</b>: tiene que ser la impresa en la factura.';
 }
 async function guardarEdicion(ev){
   ev.preventDefault();
@@ -1736,12 +1811,15 @@ async function guardarEdicion(ev){
   }
   if(cambios.proveedor === ''){ mostrarError('eEditar', 'Falta el proveedor.'); return; }
   if(cambios.fecha === ''){ mostrarError('eEditar', 'Falta la fecha.'); return; }
-  if(!Object.keys(cambios).length){ $id('dEditar').close(); mensajeLista('No cambiaste ningún dato.'); return; }
+  const foto = fotoEdicion;
+  if(!foto && !Object.keys(cambios).length){ $id('dEditar').close(); mensajeLista('No cambiaste ningún dato.'); return; }
   const btn = $id('bEditar');
   btn.disabled = true; btn.textContent = 'Guardando...';
   try{
     const p = PEDIDOS.find(x => x.id === facturaActual.id);
-    await pedir({ accion:'editar', id:facturaActual.id, cambios, pedido:p ? p.pedido : undefined, token:tokenAdmin });
+    const res = await pedir({ accion:'editar', id:facturaActual.id, cambios, foto:foto || undefined, pedido:p ? p.pedido : undefined, token:tokenAdmin });
+    if(foto && !res.foto) throw new Error('Los datos se guardaron, pero la foto no: falta actualizar el código en Google (Apps Script).');
+    fotoEdicion = null;
     $id('dEditar').close();
     mensajeLista(p ? 'Corregida. El pedido quedó resuelto.' : 'Cambios guardados.');
     await renderLista();
