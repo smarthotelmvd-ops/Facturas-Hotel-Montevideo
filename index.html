@@ -173,6 +173,7 @@
       </div>
       <input type="file" id="camInput" accept="image/*" capture="environment">
       <input type="file" id="fileInput" accept="image/*,application/pdf,.pdf">
+      <div class="status warn" id="modoCambio" style="display:block; margin-top:14px;" hidden></div>
       <div id="previewWrap"></div>
       <div id="statusWrap"></div>
     </div>
@@ -247,7 +248,7 @@
       <input type="text" id="fComentario" placeholder="Productos, observaciones...">
 
       <button class="btn btn-primary" id="btnGuardar" onclick="guardarFactura()">Guardar factura</button>
-      <button class="btn btn-secondary" onclick="resetForm()">Cancelar</button>
+      <button class="btn btn-secondary" onclick="cambiando ? cancelarCambio() : resetForm()">Cancelar</button>
     </div>
   </div>
 
@@ -289,7 +290,7 @@
   <h2 id="tFoto"></h2><p id="sFoto" style="font-size:14px;"></p>
   <div class="visor" id="visor"><p id="mFoto"></p><img id="iFoto" alt="Foto de la factura" draggable="false" hidden></div>
   <div class="zoom" id="zoom" hidden><button type="button" class="sig" data-z="menos" aria-label="Alejar">−</button><button type="button" class="sig" data-z="mas" aria-label="Acercar">+</button><button type="button" data-z="girar">Girar</button><button type="button" data-z="ver">Ver entera</button></div>
-  <div class="btnrow"><a class="btn btn-secondary" id="aFoto" target="_blank" rel="noopener" style="text-align:center; text-decoration:none; color:inherit;">Abrir en Drive</a><button type="button" class="btn btn-primary" onclick="cerrar(this)">Cerrar</button></div>
+  <div class="btnrow"><a class="btn btn-secondary" id="aFoto" target="_blank" rel="noopener" style="text-align:center; text-decoration:none; color:inherit;">Abrir en Drive</a><button type="button" class="btn btn-secondary" id="bCambiarFoto">Cambiar foto</button><button type="button" class="btn btn-primary" onclick="cerrar(this)">Cerrar</button></div>
 </dialog>
 
 <dialog id="dIngreso" aria-labelledby="tIngreso"><form onsubmit="ingresarAdmin(event)">
@@ -314,6 +315,16 @@
   <div id="xFotoInfo" role="status" style="font-size:14px; margin-top:8px;"></div>
   <p class="err" id="eEditar" role="alert" hidden></p>
   <div class="btnrow"><button type="button" class="btn btn-secondary" onclick="cerrar(this)">Cancelar</button><button class="btn btn-primary" id="bEditar">Guardar cambios</button></div>
+</form></dialog>
+
+<dialog id="dCambio" aria-labelledby="tCambio"><form onsubmit="confirmarCambio(event)">
+  <h2 id="tCambio">Cambiar la foto</h2><p id="cDesc"></p>
+  <div id="cDif" style="margin-top:10px;"></div>
+  <div id="cQuienWrap"><label for="cQuien">Tu nombre</label><input type="text" id="cQuien" maxlength="60" autocomplete="off"></div>
+  <label for="cMotivo">¿Por qué la cambiás?</label><input type="text" id="cMotivo" maxlength="200" placeholder="Ej: el proveedor la facturó mal y mandó otra" autocomplete="off">
+  <p id="cNota" style="margin-top:10px;">Administración va a recibir un aviso con lo que cambió.</p>
+  <p class="err" id="eCambio" role="alert" hidden></p>
+  <div class="btnrow"><button type="button" class="btn btn-secondary" onclick="cerrar(this)">Volver</button><button class="btn btn-primary" id="bCambio">Cambiar</button></div>
 </form></dialog>
 
 <dialog id="dPedir" aria-labelledby="tPedir"><form onsubmit="enviarPedido(event)">
@@ -642,6 +653,7 @@ const CALIDAD_JPEG = 0.82;
 
 let currentLectura = null;     // 'QR' o 'FOTO'
 let currentQR = null;          // datos sacados del QR
+let cambiando = null;          // factura a la que se le está cambiando la foto (null = carga normal)
 let pendienteImagen = null;    // imagen esperando confirmación cuando la foto está borrosa
 
 function abrirCamara(){
@@ -650,6 +662,7 @@ function abrirCamara(){
 
 let pestana = 'cargar';
 function showTab(t){
+  if(t !== 'cargar' && cambiando) terminarCambio();   // no dejar el modo cambio prendido sin querer
   pestana = t;
   [['cargar','tabCargar','panelCargar'],['lista','tabLista','panelLista'],['avisos','tabAvisos','panelAvisos']].forEach(([k, tab, panel]) => {
     document.getElementById(tab).classList.toggle('active', k === t);
@@ -1099,6 +1112,7 @@ function llenarFormulario(data, qr){
   document.getElementById('fMetodo').value = '';
   document.getElementById('fComentario').value = '';
   document.querySelectorAll('#formCard .pill').forEach(p=>p.classList.remove('selected'));
+  if(cambiando) copiarLoCargado();
 
   const f = qr ? 'QR' : 'FOTO';
   ['fRut', 'fNumero', 'fImporte'].forEach(id => marcarCampo(id, f));
@@ -1242,7 +1256,7 @@ async function guardarFactura(){
   }
 
   const btn = document.getElementById('btnGuardar');
-  btn.disabled = true; btn.textContent = 'Guardando...';
+  if(!cambiando){ btn.disabled = true; btn.textContent = 'Guardando...'; }
 
   const id = 'f' + Date.now() + Math.floor(Math.random()*1000);
   const registro = {
@@ -1263,6 +1277,7 @@ async function guardarFactura(){
     serie: currentQR ? (currentQR.serie || '') : '',
     creado: new Date().toISOString()
   };
+  if(cambiando){ revisarCambio(registro); return; }
 
   try{
     const scriptUrl = getScriptUrl();
@@ -1402,6 +1417,8 @@ function dudasDe(r, repetidas){
   const d = [], n = r.numero.replace(/\D/g,'').replace(/^0+/, ''), rut = rut12(r.rut);
   if(!n) d.push('No tiene número');
   else if(repetidas[rut + '|' + n] > 1) d.push('Hay otra con el mismo número y RUT');
+  const ci = [...(r.comentario || '').matchAll(/\[Cambió el importe: ([^\]]*)\]/g)].map(x => x[1]);
+  if(ci.length) d.push('Cambiaron la foto y cambió el importe: ' + ci.join('; después ') + '. Si ya estaba imputada o paga, revisala');
   const otra = (r.comentario || '').match(/\[(Otra empresa|Revisar comprador|Revisar RUT comprador): ([^\]]*)\]/);
   if(otra) d.push(otra[1] === 'Otra empresa' ? 'No es de Boltaña: está a nombre de ' + otra[2] : otra[1] + ': ' + otra[2]);
   const em = (r.comentario || '').match(/\[Emitida el (\d{2})\/(\d{2})\/(\d{4})\]/);
@@ -1464,7 +1481,7 @@ function dibujar(){
     html += `<div class="fa${tieneFoto(r) ? ' tocable" data-ver="' + escapeHtml(r.id) : ''}"><span class="ico ${r.origen === 'HOTEL Y PB' ? 'dos' : ''}">${ico}</span>
       <div>${nombreTocable(r)}<small>${r.numero ? 'N° ' + escapeHtml(r.numero) : 'Sin número'} · ${escapeHtml(r.metodo || 'Sin método')}</small></div>
       <div class="imp">${escapeHtml(r.moneda)} ${plata(r.importe)}<small>${escapeHtml(fechaLinda(r.fecha))}</small></div>
-      <div class="acc"><small>${escapeHtml(r.origen)}${r.pedido ? ' <span class="chip">Corrección pedida</span>' : ''}${/\[Otra empresa:/.test(r.comentario || '') ? ' <span class="chip mal">Otra empresa</span>' : ''}${tieneFoto(r) ? '' : ' · Sin foto'}</small>${tokenAdmin ? `<button class="ed" data-editar="${escapeHtml(r.id)}">Editar</button>` : r.pedido ? '' : `<button class="ed" data-pedir="${escapeHtml(r.id)}">Pedir corrección</button>`}<button class="del" data-borrar="${escapeHtml(r.id)}">Borrar</button></div></div>`;
+      <div class="acc"><small>${escapeHtml(r.origen)}${r.pedido ? ' <span class="chip">Corrección pedida</span>' : ''}${/\[Otra empresa:/.test(r.comentario || '') ? ' <span class="chip mal">Otra empresa</span>' : ''}${tieneFoto(r) ? '' : ' · Sin foto'}</small><button class="ed" data-cambiar="${escapeHtml(r.id)}">Cambiar foto</button>${tokenAdmin ? `<button class="ed" data-editar="${escapeHtml(r.id)}">Editar</button>` : r.pedido ? '' : `<button class="ed" data-pedir="${escapeHtml(r.id)}">Pedir corrección</button>`}<button class="del" data-borrar="${escapeHtml(r.id)}">Borrar</button></div></div>`;
   });
   $id('listaFacturas').innerHTML = html + '</div>';
 }
@@ -1472,11 +1489,11 @@ function dibujar(){
 $id('listaFacturas').addEventListener('click', e => {
   const b = e.target.closest('button');
   if(!b) return;
-  const id = b.dataset.editar || b.dataset.borrar || b.dataset.pedir;
+  const id = b.dataset.editar || b.dataset.borrar || b.dataset.pedir || b.dataset.cambiar;
   facturaActual = FACTURAS.find(r => r.id === id);
   if(!id || !facturaActual) return;
   mensajeLista('');
-  if(b.dataset.editar) abrirEdicion(); else if(b.dataset.pedir) abrirPedido(); else abrirBorrado();
+  if(b.dataset.cambiar) empezarCambio(facturaActual); else if(b.dataset.editar) abrirEdicion(); else if(b.dataset.pedir) abrirPedido(); else abrirBorrado();
 });
 
 // ================= BORRAR (con nombre y motivo) =================
@@ -1524,6 +1541,8 @@ function verFoto(r){
     img.onerror = () => { msg.textContent = 'No se pudo mostrar acá. Probá con "Abrir en Drive".'; };
     if(id) img.src = `https://drive.google.com/thumbnail?id=${id}&sz=w2400`; else img.onerror();
   } else msg.textContent = 'Esta factura no tiene foto.';
+  $id('bCambiarFoto').textContent = tieneFoto(r) ? 'Cambiar foto' : 'Agregar foto';
+  $id('bCambiarFoto').onclick = () => { $id('dFoto').close(); empezarCambio(r); };
   $id('dFoto').showModal();
 }
 document.querySelector('.app').addEventListener('click', e => {
@@ -1612,6 +1631,98 @@ $id('visor').addEventListener('pointerup', soltar);
 $id('visor').addEventListener('pointercancel', soltar);
 $id('dFoto').addEventListener('close', () => { dedos.clear(); ultimoToque = null; $id('visor').classList.remove('moviendo'); });
 new ResizeObserver(acomodar).observe($id('visor'));
+
+// ================= CAMBIAR LA FOTO DE UNA FACTURA =================
+// Usa la misma pantalla y los mismos controles que una factura nueva (QR, Boltaña, fecha...),
+// pero al guardar actualiza la que ya estaba, en vez de agregar otra.
+const sinNotas = t => String(t || '').replace(/\[(Otra empresa|Revisar comprador|Revisar RUT comprador|Emitida el|Cambió el importe)[^\]]*\]/g, '').replace(/\s+/g, ' ').trim();
+let registroCambio = null;
+function empezarCambio(r){
+  if($id('formCard').style.display !== 'none' && !confirm('Hay una factura sin guardar en Cargar factura. Si seguís, se pierde. ¿Seguir?')) return;
+  cambiando = null; resetForm();
+  cambiando = { ...r };
+  $id('modoCambio').innerHTML = `<b>Vas a cambiar la foto de:</b><br>${escapeHtml(describirFactura(r))}, ${escapeHtml(fechaLinda(r.fecha))}.<br>Sacá la foto nueva o elegí el archivo. Los datos se actualizan con los de esa factura.
+    <div style="margin-top:10px;"><button type="button" class="btn-cam" onclick="cancelarCambio()">No cambiar nada</button></div>`;
+  $id('modoCambio').hidden = false;
+  $id('btnGuardar').textContent = 'Revisar el cambio';
+  showTab('cargar');
+  window.scrollTo({ top:0, behavior:'smooth' });
+}
+function terminarCambio(){
+  cambiando = null; registroCambio = null;
+  $id('modoCambio').hidden = true; $id('modoCambio').innerHTML = '';
+  $id('btnGuardar').textContent = 'Guardar factura';
+  resetForm();
+}
+function cancelarCambio(){ terminarCambio(); showTab('lista'); }
+// Lo que no sale de la foto se deja como estaba
+function copiarLoCargado(){
+  const r = cambiando, sel = $id('fMetodo');
+  document.querySelectorAll('#formCard .pill').forEach(p => p.classList.toggle('selected', p.dataset.val === r.origen));
+  if(r.metodo && ![...sel.options].some(o => o.value === r.metodo)) sel.add(new Option(r.metodo, r.metodo));
+  sel.value = r.metodo || '';
+  $id('fSector').value = r.sector || '';
+  $id('fComentario').value = sinNotas(r.comentario).replace(/^Nota de crédito\.\s*/i, '');
+  if(rut12(r.rut) && rut12(r.rut) === rut12($id('fRut').value)) $id('fProveedor').value = r.proveedor;   // mismo proveedor: mismo nombre
+}
+function diferencias(r, n){
+  const num = x => String(x ?? '').trim(), d = [];
+  const ver = (campo, nombre, a, b, igual) => { if(!igual) d.push({ campo, nombre, a:a || '(vacío)', b:b || '(vacío)' }); };
+  ver('proveedor', 'Proveedor', r.proveedor, n.proveedor, num(r.proveedor) === num(n.proveedor));
+  ver('rut', 'RUT', r.rut, n.rut, rut12(r.rut) === rut12(n.rut) && !!num(r.rut) === !!num(n.rut));
+  ver('numero', 'N° de factura', r.numero, n.numero, num(r.numero) === num(n.numero));
+  ver('fecha', 'Fecha', fechaLinda(r.fecha), fechaLinda(n.fecha), r.fecha.slice(0,10) === n.fecha);
+  ver('moneda', 'Moneda', r.moneda, n.moneda, r.moneda === n.moneda);
+  ver('importe', 'Importe', plata(r.importe), plata(n.importe), Math.abs(Number(r.importe) - n.importe) < 0.005);
+  ver('origen', 'Origen', r.origen, n.origen, r.origen === n.origen);
+  ver('metodo', 'Método de pago', r.metodo, n.metodo, num(r.metodo) === num(n.metodo));
+  ver('sector', 'Sector', r.sector, n.sector, num(r.sector) === num(n.sector));
+  ver('comentario', 'Comentario', r.comentario, n.comentario, num(r.comentario) === num(n.comentario));
+  return d;
+}
+function revisarCambio(registro){
+  if(!registro.fecha){ alert('Falta la fecha de la factura.'); $id('fFecha').focus(); return; }
+  // la marca de importe cambiado no se pierde hasta que Administración la revise
+  registro.comentario = [registro.comentario, ...(String(cambiando.comentario || '').match(/\[Cambió el importe:[^\]]*\]/g) || [])].filter(Boolean).join(' ');
+  const d = diferencias(cambiando, registro), importe = d.some(x => x.campo === 'importe' || x.campo === 'moneda');
+  registroCambio = { registro, cambios:Object.fromEntries(d.map(x => [x.campo, registro[x.campo]])) };
+  const vista = d.filter(x => x.campo !== 'comentario' || sinNotas(cambiando.comentario) !== sinNotas(registro.comentario)).map(x => x.campo === 'comentario' ? { ...x, a:sinNotas(x.a) || '(vacío)', b:sinNotas(x.b) || '(vacío)' } : x);
+  $id('cDesc').textContent = describirFactura(cambiando) + '.';
+  $id('cDif').innerHTML = (vista.length ? '<b>Va a quedar así:</b>' + vista.map(x => `<div style="margin-top:6px;">${x.nombre}: <s style="opacity:.65;">${escapeHtml(x.a)}</s> → <b>${escapeHtml(x.b)}</b></div>`).join('') : 'Los datos quedan iguales. Solo cambia la foto.')
+    + (importe ? '<div class="status warn" style="display:block; margin-top:10px;">⚠️ <b>Cambia el importe.</b> Fijate que esté bien.</div>' : '')
+    + (currentLectura === 'QR' ? '' : '<div class="status warn" style="display:block; margin-top:10px;">⚠️ No se leyó el QR. Compará el número, el RUT y el importe con la factura.</div>');
+  $id('cMotivo').value = '';
+  try{ $id('cQuien').value = localStorage.getItem('nombre_quien_borra') || ''; }catch(e){}
+  $id('cQuienWrap').hidden = $id('cNota').hidden = !!tokenAdmin;
+  mostrarError('eCambio', '');
+  $id('dCambio').showModal();
+}
+async function confirmarCambio(ev){
+  ev.preventDefault();
+  const quien = $id('cQuien').value.trim(), motivo = $id('cMotivo').value.trim(), eraAdmin = !!tokenAdmin;
+  if(!eraAdmin && !quien){ mostrarError('eCambio', 'Poné tu nombre.'); $id('cQuien').focus(); return; }
+  if(motivo.length < 4){ mostrarError('eCambio', 'Escribí brevemente el motivo.'); $id('cMotivo').focus(); return; }
+  const btn = $id('bCambio'), { registro, cambios } = registroCambio;
+  const datos = { accion:'cambiarfoto', id:cambiando.id, quien, motivo, cambios, foto:registro.foto, lectura:registro.lectura, token:tokenAdmin || undefined };
+  btn.disabled = true; btn.textContent = 'Cambiando...';
+  try{
+    let res = await leerJSON(await fetch(getScriptUrl(), { method:'POST', body:JSON.stringify(datos) }));
+    if(!res.ok && res.duplicado){
+      const x = res.detalle || {};
+      if(!confirm(`⚠️ Ya hay otra factura con ese número.\n\n${x.proveedor || ''}\nCargada el ${x.cargada || ''} por ${x.moneda || ''} ${x.importe ?? ''}\n\n¿Es otra factura distinta y querés seguir?`)){ btn.disabled = false; btn.textContent = 'Cambiar'; return; }
+      res = await leerJSON(await fetch(getScriptUrl(), { method:'POST', body:JSON.stringify({ ...datos, forzar:true }) }));
+    }
+    if(!res.ok){
+      if(res.sesion) guardarToken(null);
+      throw new Error(res.error === 'Acción desconocida.' || /sesión/.test(res.error || '') && !eraAdmin ? 'Falta actualizar el código en Google. Avisale a Administración.' : res.error || 'No se pudo cambiar.');
+    }
+    if(!eraAdmin){ try{ localStorage.setItem('nombre_quien_borra', quien); }catch(e){} }
+    $id('dCambio').close();
+    cancelarCambio();
+    mensajeLista(eraAdmin ? 'Foto y datos cambiados.' : 'Foto y datos cambiados. Administración ya tiene el aviso.');
+  }catch(e){ mostrarError('eCambio', e.message); }
+  btn.disabled = false; btn.textContent = 'Cambiar';
+}
 
 // ================= PEDIR UNA CORRECCIÓN =================
 function abrirPedido(){
