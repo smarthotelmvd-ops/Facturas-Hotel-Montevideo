@@ -58,6 +58,9 @@
   .status.busy{background:#eeece6; color:var(--muted);}
   .status.ok{background:var(--ok-bg); color:var(--ok-ink);}
   .status.warn{background:var(--warn-bg); color:var(--warn-ink);}
+  .status.mal{background:var(--peach); color:#8c2a17; border:2px solid var(--clay);}
+  .fbot{display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;} .fbot button{min-height:44px; padding:6px 12px; border-radius:10px; border:1.5px solid var(--line); background:#fff; font-size:13.5px; font-weight:700; text-align:left; line-height:1.2;} .fbot button[aria-pressed=true]{background:var(--mint); border-color:var(--gold);}
+  .chip.mal{background:var(--peach); color:#8c2a17;}
   .spinner{width:16px; height:16px; border:2px solid #d5d0c4; border-top-color:var(--forest); border-radius:50%; animation:spin .8s linear infinite;}
   @keyframes spin{to{transform:rotate(360deg);}}
 
@@ -698,19 +701,39 @@ async function paginasDePDF(file){
     throw new Error(err && err.name === 'PasswordException' ? 'el PDF tiene contraseña. Abrilo, sacale una captura y subila como foto.' : 'el PDF está dañado o no es un PDF.');
   }
   const paginas = [], total = doc.numPages;
+  currentTextoPDF = '';
   try{
     for(let n = 1; n <= Math.min(total, MAX_PAG_LEER); n++){
       const p = await doc.getPage(n), v = p.getViewport({ scale:1 });
-      const vista = p.getViewport({ scale: 2400 / Math.max(v.width, v.height) });
-      const c = document.createElement('canvas');
+      const alta = v.height / v.width > 1.8;   // PDF tipo ticket: angosto y muy largo
+      const vista = p.getViewport({ scale: alta ? Math.min(1000 / v.width, 14000 / v.height) : 2400 / Math.max(v.width, v.height) });
+      let c = document.createElement('canvas');
       c.width = Math.round(vista.width); c.height = Math.round(vista.height);
       await p.render({ canvasContext:c.getContext('2d'), viewport:vista, background:'#ffffff' }).promise;
+      if(alta) c = sacarBlanco(c);
       const qr = await buscarQR(c);
+      let texto = '';
+      try{ texto = (await p.getTextContent()).items.map(x => x.str).join(' '); }catch(e){}
       // las páginas que no se van a guardar se achican enseguida, para no llenar la memoria del celular
-      paginas.push({ n, qr, canvas: qr || n <= MAX_PAG_GUARDAR ? canvasReducido(c, MAX_LADO_ENVIO) : null });
+      paginas.push({ n, qr, texto, canvas: qr || n <= MAX_PAG_GUARDAR ? canvasReducido(c, c.height / c.width > 1.8 ? 5000 : MAX_LADO_ENVIO) : null });
     }
   }finally{ doc.destroy(); }
   return { paginas, total };
+}
+// Recorta el blanco que sobra abajo en los PDF tipo ticket
+function sacarBlanco(c){
+  const g = c.getContext('2d'), w = c.width, franja = 400;
+  let fin = 0;
+  for(let y = c.height; y > 0 && !fin; y -= franja){
+    const y0 = Math.max(0, y - franja), d = g.getImageData(0, y0, w, y - y0).data;
+    for(let i = d.length - 4; i >= 0; i -= 4) if(d[i] < 200 || d[i+1] < 200 || d[i+2] < 200){ fin = y0 + Math.floor(i / 4 / w); break; }
+  }
+  const alto = Math.min(c.height, fin + 40);
+  if(!fin || alto === c.height) return c;
+  const n = document.createElement('canvas');
+  n.width = w; n.height = alto;
+  n.getContext('2d').drawImage(c, 0, 0);
+  return n;
 }
 function unirPaginas(lista){   // una debajo de la otra
   if(lista.length === 1) return lista[0];
@@ -735,6 +758,7 @@ async function procesarPDF(file, nombre){
       <div style="margin-top:10px;">Para cargar las otras, volvé a elegir el mismo PDF.${total > MAX_PAG_LEER ? ` Tiene ${total} páginas y solo se revisaron las primeras ${MAX_PAG_LEER}.` : ''}</div></div>`;
     return;
   }
+  currentTextoPDF = paginas.map(p => p.texto).join(' ');
   const guardar = paginas.filter(p => p.canvas);
   const nota = guardar.length < total ? `PDF de ${total} páginas: se guardan ${guardar.length}` : total > 1 ? `PDF de ${total} páginas` : 'PDF';
   await usarPaginas(guardar.map(p => p.canvas), facturas[0] ? facturas[0].qr : null, `${nombre} · ${nota}`);
@@ -743,6 +767,7 @@ async function elegirDelPDF(i){
   if(!pdfElegir) return;
   const { facturas, nombre } = pdfElegir, f = facturas[i];
   pdfElegir = null;
+  currentTextoPDF = f.texto;
   await usarPaginas([f.canvas], f.qr, `${nombre} · página ${f.n}`);
 }
 async function usarPaginas(lista, qr, nombre){
@@ -971,7 +996,7 @@ async function procesarImagen(base64, mediaType, nombre, qr, borrosa){
 
   let msg;
   if(qr){
-    msg = `<div class="status ok" style="display:block;">✓ <b>Datos tomados del QR de DGI</b>${qr.tipoNombre ? ' (' + escapeHtml(qr.tipoNombre) + ')' : ''}: RUT, número, fecha e importe son exactos.<br>Revisá proveedor, moneda, origen, sector y método.</div>`;
+    msg = `<div class="status ok" style="display:block;">✓ <b>Datos tomados del QR de DGI</b>${qr.tipoNombre ? ' (' + escapeHtml(qr.tipoNombre) + ')' : ''}: RUT, número e importe son exactos.<br>Revisá fecha, proveedor, moneda, origen, sector y método.</div>`;
     if(qr.esNotaCredito) msg += `<div class="status warn" style="display:block; margin-top:8px;">⚠️ Según el QR es una <b>nota de crédito</b>: el importe se guarda en negativo.</div>`;
   } else {
     const NOMBRES_CAMPO = { proveedor:'proveedor', rut:'RUT', numero_factura:'número', fecha:'fecha', moneda:'moneda', importe_total:'importe', tipo_comprobante:'tipo de comprobante' };
@@ -979,6 +1004,7 @@ async function procesarImagen(base64, mediaType, nombre, qr, borrosa){
     msg = `<div class="status warn" style="display:block;">⚠️ <b>No se encontró el código QR</b>: los datos se leyeron de la foto${borrosa ? ' (que está borrosa)' : ''}.<br>Revisá contra la factura el <b>número, la fecha y el importe</b> (marcados en amarillo).` +
       (dudosos.length ? `<br>Datos que no se leían bien: ${escapeHtml(dudosos.join(', '))}.` : '') + `</div>`;
   }
+  msg = avisoComprador() + msg;
   if(errorLectura){
     msg += `<div class="status warn" style="display:block; margin-top:8px;">No se pudo leer la imagen automáticamente: ${escapeHtml(errorLectura.message || String(errorLectura))}${qr ? '' : '. Completá los datos a mano.'}</div>`;
   }
@@ -992,7 +1018,9 @@ async function leerFactura(base64, mediaType){
   "proveedor": "razón social del EMISOR de la factura tal cual figura impresa",
   "rut": "RUT del EMISOR: 12 dígitos, solo números. Es el RUT de quien VENDE (arriba, junto al nombre del emisor). NUNCA el RUT COMPRADOR / RECEPTOR / CLIENTE",
   "numero_factura": "número de factura, solo dígitos si es posible",
-  "fecha": "fecha de emisión en formato AAAA-MM-DD (las facturas son recientes: el año actual es ${new Date().getFullYear()}; mirá bien el año impreso)",
+  "fecha": "FECHA DEL DOCUMENTO impresa en el encabezado (puede decir Fecha, Fecha de documento o Fecha de emisión), en formato AAAA-MM-DD. NO es el vencimiento, ni el vencimiento del CAE, ni la fecha de la resolución. El año actual es ${new Date().getFullYear()}; mirá bien el año impreso, puede ser el siguiente o el anterior",
+  "comprador": "nombre o razón social del COMPRADOR / CLIENTE / RECEPTOR tal cual figura; null si no figura",
+  "rut_comprador": "RUT del COMPRADOR / RECEPTOR: 12 dígitos, solo números; null si no figura. No lo confundas con el del emisor",
   "moneda": "UYU o USD",
   "importe_total": numero decimal del monto total de la factura, sin símbolo de moneda ni separador de miles (siempre positivo),
   "tipo_comprobante": "nota_credito" si el documento es una NOTA DE CRÉDITO (dice "Nota de Crédito", "N/C", "NC", "e-Factura Nota de Crédito", "Nota de Crédito de e-Factura" o "Nota de Crédito de e-Ticket", o el tipo de CFE es 102 o 112); si no, "factura",
@@ -1044,7 +1072,7 @@ function llenarFormulario(data, qr){
   // Con QR, los datos clave salen del QR; la foto solo completa lo que el QR no trae
   const rut     = qr ? qr.rut : (data.rut || '');
   const numero  = qr ? qr.numero : (data.numero_factura || '');
-  const fecha   = qr && qr.fecha ? qr.fecha : (data.fecha || '');
+  const fecha   = resolverFecha(data.fecha, qr);
   const importe = qr ? qr.importe : (data.importe_total || '');
 
   document.getElementById('fProveedor').value = data.proveedor || '';
@@ -1054,6 +1082,7 @@ function llenarFormulario(data, qr){
   document.getElementById('fNumero').value = numero || '';
   document.getElementById('fFecha').value = fecha || '';
   mostrarAvisoFecha();
+  currentComprador = revisarComprador(data, qr);
   document.getElementById('fMoneda').value = (data.moneda === 'USD') ? 'USD' : 'UYU';
   // Tipo de comprobante: si hay QR manda el tipo de CFE del QR; si no, lo que leyó la foto
   const tc = String(data.tipo_comprobante || '').toLowerCase();
@@ -1069,11 +1098,11 @@ function llenarFormulario(data, qr){
 
   const f = qr ? 'QR' : 'FOTO';
   ['fRut', 'fNumero', 'fImporte'].forEach(id => marcarCampo(id, f));
-  marcarCampo('fFecha', qr && qr.fecha ? 'QR' : 'FOTO');
+  marcarCampo('fFecha', currentFechas && currentFechas.igual ? 'QR' : 'FOTO');
 }
 
 function resetEstadoLectura(){
-  currentLectura = null; currentQR = null; pendienteImagen = null;
+  currentLectura = null; currentQR = null; pendienteImagen = null; currentFechas = null; currentComprador = null; currentTextoPDF = '';
   ['fRut', 'fNumero', 'fImporte', 'fFecha'].forEach(id => marcarCampo(id, null));
 }
 
@@ -1108,10 +1137,82 @@ function mostrarAvisoTipo(){
     ? '<span style="color:var(--warn-ink); font-weight:600;">⚠️ Es una nota de crédito: el importe se va a guardar en negativo.</span>'
     : '';
 }
+// ================= FECHA DE LA FACTURA =================
+// El QR de DGI trae la fecha de FIRMA (el día en que el proveedor la emitió de verdad).
+// La fecha de la factura es la impresa: puede ser anterior, o hasta 60 días posterior.
+// Por eso se guarda la impresa, y la del QR se usa para controlar.
+let currentFechas = null;   // { factura, firma, igual }
+const esFecha = f => /^\d{4}-\d{2}-\d{2}$/.test(f || '') && !isNaN(new Date(f + 'T12:00:00'));
+function resolverFecha(leida, qr){
+  const firma = qr && esFecha(qr.fecha) ? qr.fecha : '';
+  let factura = esFecha(leida) ? leida : '';
+  let dudosa = false;
+  if(factura && firma){
+    const dias = (new Date(factura + 'T12:00:00') - new Date(firma + 'T12:00:00')) / 86400000;
+    if(dias > 61 || dias < -180) dudosa = true;          // DGI no admite más de 60 días para adelante
+  }
+  // en un PDF el texto es exacto: si la fecha leída no figura, se leyó mal
+  if(factura && currentTextoPDF){
+    const [a, m, d] = factura.split('-');
+    if(!new RegExp(`(^|\\D)0?${+d}[/.-]0?${+m}[/.-](${a}|${a.slice(2)})(\\D|$)|${a}[/.-]${m}[/.-]${d}`).test(currentTextoPDF)) dudosa = true;
+  }
+  currentFechas = { factura, firma, dudosa, igual: !!factura && factura === firma };
+  return dudosa && firma ? firma : factura || firma;
+}
+function usarFecha(f){ document.getElementById('fFecha').value = f; currentFechas.elegida = true; mostrarAvisoFecha(); }
+function textoFechas(){   // '' si no hay nada que avisar
+  const f = currentFechas;
+  if(!f || !f.firma || f.igual) return '';
+  if(!f.factura) return `No pude leer la fecha impresa. Puse la del QR (${fechaLinda(f.firma)}), que es el día en que la emitieron. Fijate cuál dice la factura.`;
+  if(f.dudosa) return `Puede que haya leído mal la fecha: me parece que dice ${fechaLinda(f.factura)}, y la emitieron el ${fechaLinda(f.firma)}. Miralo en la factura y elegí la correcta.`;
+  return `La factura dice ${fechaLinda(f.factura)}, pero la emitieron el ${fechaLinda(f.firma)}${f.factura.slice(0,7) !== f.firma.slice(0,7) ? '. <b>Son de distinto mes</b>' : ''}.`;
+}
+function notaFecha(){     // queda en el comentario, para que Administración lo vea
+  const f = currentFechas, v = document.getElementById('fFecha').value;
+  return f && f.firma && v && v !== f.firma ? `[Emitida el ${fechaLinda(f.firma)}]` : '';
+}
+
+// ================= ¿ESTÁ A NOMBRE DE BOLTAÑA? =================
+const EMPRESA = { nombre:'Boltaña S.A.', rut:'216813870010', nombres:/BOLTA|HOTEL MONTEVIDEO|POLO BAMBA/ };
+let currentComprador = null;   // { estado: ok | otra | revisar | nada, nombre, rut, texto }
+let currentTextoPDF = '';      // texto del PDF (vacío si es foto)
+function revisarComprador(data, qr){
+  data = data || {};
+  const emisor = rut12(qr ? qr.rut : data.rut);
+  let rut = String(data.rut_comprador || '').replace(/\D/g,'');
+  if(rut && rut12(rut) === emisor) rut = '';                           // confundió vendedor con comprador
+  if(emisor !== EMPRESA.rut && currentTextoPDF.replace(/[ .-]/g,'').includes(EMPRESA.rut)) rut = EMPRESA.rut;
+  const nombre = String(data.comprador || '').replace(/\s+/g,' ').trim().slice(0, 80);
+  const nombreOk = EMPRESA.nombres.test(normalizarNombre(nombre));
+  const quien = `${nombre || 'otra empresa'}${rut ? ` (RUT ${rut})` : ''}`;
+  if(rut === EMPRESA.rut){
+    if(!nombre || nombreOk) return { estado:'ok' };
+    return { estado:'revisar', nombre, rut, texto:`El RUT es el de Boltaña, pero figura a nombre de <b>${escapeHtml(nombre)}</b>. Revisalo.`, nota:`[Revisar comprador: ${nombre}]` };
+  }
+  if(!rut && nombreOk) return { estado:'revisar', nombre, rut, texto:'Está a nombre de Boltaña, pero no pude leer el RUT del comprador. Tiene que ser <b>216813870010</b>.', nota:'' };
+  if(nombreOk) return { estado:'revisar', nombre, rut, texto:`Está a nombre de Boltaña, pero leí el RUT <b>${escapeHtml(rut)}</b> y el correcto es <b>216813870010</b>. Fijate si está mal en la factura o si lo leí mal.`, nota:`[Revisar RUT comprador: ${rut}]` };
+  if(rut || nombre) return { estado:'otra', nombre, rut, quien, texto:`Está a nombre de <b>${escapeHtml(quien)}</b>.`, nota:`[Otra empresa: ${quien}]` };
+  return { estado:'nada', texto:'No encontré a nombre de quién está. Puede ser un ticket sin datos del comprador.', nota:'' };
+}
+function avisoComprador(){
+  const c = currentComprador;
+  if(!c) return '';
+  if(c.estado === 'ok') return '<div class="status ok" style="display:block; margin-bottom:8px;">✓ Está a nombre de <b>Boltaña</b>.</div>';
+  if(c.estado === 'otra') return `<div class="status mal" style="display:block; margin-bottom:8px;"><b>⛔ Esta factura no es de Boltaña.</b><br>${c.texto} Si no corresponde al Hotel ni a Polo Bamba, no la cargues.</div>`;
+  return `<div class="status warn" style="display:block; margin-bottom:8px;">⚠️ ${c.texto}</div>`;
+}
+
 function mostrarAvisoFecha(){
   const el = document.getElementById('fechaHint');
   if(!el) return;
-  const msg = controlarFecha(document.getElementById('fFecha').value);
+  const v = document.getElementById('fFecha').value, f = currentFechas, t = textoFechas();
+  if(t){
+    const b = (x, que) => x ? `<button type="button" aria-pressed="${v === x}" onclick="usarFecha('${x}')">${fechaLinda(x)}<br><span style="font-weight:500;">${que}</span></button>` : '';
+    el.innerHTML = `<span style="color:var(--warn-ink); font-weight:600;">⚠️ ${t}</span><div class="fbot">${b(f.factura, 'La que dice la factura')}${b(f.firma, 'Día en que la emitieron')}</div>`;
+    return;
+  }
+  if(f && f.igual && v === f.factura){ el.innerHTML = '<span style="color:var(--ok-ink); font-weight:600;">✓ Coincide con la del QR de DGI.</span>'; return; }
+  const msg = controlarFecha(v);
   el.innerHTML = msg ? `<span style="color:var(--warn-ink); font-weight:600;">⚠️ ${msg} Revisá el año contra la factura.</span>` : '';
 }
 
@@ -1126,8 +1227,15 @@ async function guardarFactura(){
   if(!importe){ alert('Falta el importe.'); return; }
   if(!document.getElementById('fMetodo').value){ alert('Elegí el método de pago (Crédito, Transferencia, Caja Chica...).'); document.getElementById('fMetodo').focus(); return; }
 
-  const avisoFecha = controlarFecha(document.getElementById('fFecha').value);
-  if(avisoFecha && !confirm(avisoFecha + '\n\n¿La fecha está bien? Tocá Cancelar para corregirla.')){ document.getElementById('fFecha').focus(); return; }
+  if(currentComprador && currentComprador.estado === 'otra' && !confirm(`⛔ Esta factura no es de Boltaña.\n\nEstá a nombre de ${currentComprador.quien}.\n\n¿La guardás igual? Administración la va a ver marcada.`)) return;
+  const vFecha = document.getElementById('fFecha').value;
+  if(textoFechas()){
+    // si ya tocó una de las dos fechas, no se le pregunta de nuevo
+    if(!(currentFechas.elegida && [currentFechas.factura, currentFechas.firma].includes(vFecha)) && !confirm(`${textoFechas().replace(/<[^>]+>/g,'')}\n\nSe va a guardar con fecha ${fechaLinda(vFecha)}. ¿Está bien?`)){ document.getElementById('fFecha').focus(); return; }
+  } else {
+    const avisoFecha = controlarFecha(vFecha);
+    if(avisoFecha && !confirm(avisoFecha + '\n\n¿La fecha está bien? Tocá Cancelar para corregirla.')){ document.getElementById('fFecha').focus(); return; }
+  }
 
   const btn = document.getElementById('btnGuardar');
   btn.disabled = true; btn.textContent = 'Guardando...';
@@ -1144,7 +1252,7 @@ async function guardarFactura(){
     importe: Math.abs(parseFloat(importe)) * (esNotaCredito() ? -1 : 1),
     sector: document.getElementById('fSector').value.trim(),
     metodo: document.getElementById('fMetodo').value,
-    comentario: (esNotaCredito() && !/nota de cr[eé]dito/i.test(document.getElementById('fComentario').value) ? 'Nota de crédito. ' : '') + document.getElementById('fComentario').value.trim(),
+    comentario: (esNotaCredito() && !/nota de cr[eé]dito/i.test(document.getElementById('fComentario').value) ? 'Nota de crédito. ' : '') + [document.getElementById('fComentario').value.trim(), currentComprador ? currentComprador.nota : '', notaFecha()].filter(Boolean).join(' '),
     foto: currentPhotoBase64 || null,
     lectura: currentLectura || 'MANUAL',            // 'QR' = datos del QR de DGI · 'FOTO' = leídos de la imagen
     tipo_cfe: currentQR ? (currentQR.tipoNombre || '') : '',
@@ -1283,12 +1391,16 @@ function dudasDe(r, repetidas){
   const d = [], n = r.numero.replace(/\D/g,'').replace(/^0+/, ''), rut = rut12(r.rut);
   if(!n) d.push('No tiene número');
   else if(repetidas[rut + '|' + n] > 1) d.push('Hay otra con el mismo número y RUT');
+  const otra = (r.comentario || '').match(/\[(Otra empresa|Revisar comprador|Revisar RUT comprador): ([^\]]*)\]/);
+  if(otra) d.push(otra[1] === 'Otra empresa' ? 'No es de Boltaña: está a nombre de ' + otra[2] : otra[1] + ': ' + otra[2]);
+  const em = (r.comentario || '').match(/\[Emitida el (\d{2})\/(\d{2})\/(\d{4})\]/);
+  if(em && r.fecha.slice(0,7) !== `${em[3]}-${em[2]}`) d.push(`Fecha de otro mes: la factura dice ${fechaLinda(r.fecha)} y la emitieron el ${em[1]}/${em[2]}/${em[3]}`);
   const f = r.fecha.slice(0,10), c = r.cargada.slice(0,10);
   if(!f) d.push('No tiene fecha');
   else if(c){
     const dias = (new Date(c + 'T12:00:00') - new Date(f + 'T12:00:00')) / 86400000;
     if(dias > 92) d.push('La fecha es muy vieja: ' + fechaLinda(f));
-    if(dias < -1) d.push('La fecha es posterior al día en que se cargó: ' + fechaLinda(f));
+    if(dias < -1 && !em) d.push('La fecha es posterior al día en que se cargó: ' + fechaLinda(f));
   }
   if(!rut) d.push('No tiene RUT');
   else if(RUTS_BASE.size && !RUTS_BASE.has(rut)) d.push('El RUT no está en la base de proveedores');
@@ -1341,7 +1453,7 @@ function dibujar(){
     html += `<div class="fa${tieneFoto(r) ? ' tocable" data-ver="' + escapeHtml(r.id) : ''}"><span class="ico ${r.origen === 'HOTEL Y PB' ? 'dos' : ''}">${ico}</span>
       <div>${nombreTocable(r)}<small>${r.numero ? 'N° ' + escapeHtml(r.numero) : 'Sin número'} · ${escapeHtml(r.metodo || 'Sin método')}</small></div>
       <div class="imp">${escapeHtml(r.moneda)} ${plata(r.importe)}<small>${escapeHtml(fechaLinda(r.fecha))}</small></div>
-      <div class="acc"><small>${escapeHtml(r.origen)}${r.pedido ? ' <span class="chip">Corrección pedida</span>' : ''}${tieneFoto(r) ? '' : ' · Sin foto'}</small>${tokenAdmin ? `<button class="ed" data-editar="${escapeHtml(r.id)}">Editar</button>` : r.pedido ? '' : `<button class="ed" data-pedir="${escapeHtml(r.id)}">Pedir corrección</button>`}<button class="del" data-borrar="${escapeHtml(r.id)}">Borrar</button></div></div>`;
+      <div class="acc"><small>${escapeHtml(r.origen)}${r.pedido ? ' <span class="chip">Corrección pedida</span>' : ''}${/\[Otra empresa:/.test(r.comentario || '') ? ' <span class="chip mal">Otra empresa</span>' : ''}${tieneFoto(r) ? '' : ' · Sin foto'}</small>${tokenAdmin ? `<button class="ed" data-editar="${escapeHtml(r.id)}">Editar</button>` : r.pedido ? '' : `<button class="ed" data-pedir="${escapeHtml(r.id)}">Pedir corrección</button>`}<button class="del" data-borrar="${escapeHtml(r.id)}">Borrar</button></div></div>`;
   });
   $id('listaFacturas').innerHTML = html + '</div>';
 }
